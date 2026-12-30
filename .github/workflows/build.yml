@@ -11,7 +11,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: '8.13'}
       - name: Test and build unsigned
-        run: gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon -Dorg.gradle.jvmargs=-Xmx2g
+        run: gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace -Dorg.gradle.jvmargs=-Xmx2g 2>&1 | tee build.log; test ${PIPESTATUS[0]} -eq 0
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: build-log, path: build.log}
       - run: cp app/build/outputs/apk/release/app-release-unsigned.apk MusePipe-unsigned.apk && ls -lh MusePipe-unsigned.apk
       - uses: actions/upload-artifact@v4
         with: {name: MusePipe-unsigned, path: MusePipe-unsigned.apk}
