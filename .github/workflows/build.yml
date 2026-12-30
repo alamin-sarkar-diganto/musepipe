@@ -1,0 +1,22 @@
+name: Build MusePipe
+on: [push, workflow_dispatch]
+permissions: {contents: write}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.13'}
+      - name: Test and build unsigned
+        run: gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon -Dorg.gradle.jvmargs=-Xmx2g
+      - run: cp app/build/outputs/apk/release/app-release-unsigned.apk MusePipe-unsigned.apk && ls -lh MusePipe-unsigned.apk
+      - uses: actions/upload-artifact@v4
+        with: {name: MusePipe-unsigned, path: MusePipe-unsigned.apk}
+      - name: Publish unsigned APK to release for owner signing
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          gh release view build-unsigned >/dev/null 2>&1 || gh release create build-unsigned --title "MusePipe unsigned build" --notes "Unsigned CI build. Owner signs locally with the house key before installing."
+          gh release upload build-unsigned MusePipe-unsigned.apk --clobber

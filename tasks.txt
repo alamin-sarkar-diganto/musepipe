@@ -1,0 +1,4 @@
+1. Action JSON protocol + parser test
+2. Accessibility service tap/swipe/type/open/read
+3. Muse WebView bridge UI + states
+4. Build APK same signing + gates

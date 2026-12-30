@@ -1,0 +1,13 @@
+<resources>
+<string name="app_name">MusePipe</string><string name="service_name">MusePipe Control</string>
+<string name="service_desc">Lets MusePipe read screen text and perform tap, swipe and typing actions you approve.</string>
+<string name="title">MusePipe</string><string name="subtitle">Muse login bridge + phone control</string>
+<string name="login">Open Muse login</string><string name="accessibility">Enable accessibility</string>
+<string name="command_hint">Command for Muse</string><string name="send">Send to Muse</string>
+<string name="read_screen">Read screen</string><string name="status_ready">Ready</string>
+<string name="status_loading">Working…</string><string name="status_error">Something failed. Retry.</string>
+<string name="retry">Retry</string><string name="empty">No actions yet. Send a command to Muse.</string>
+<string name="offline">Offline. Check connection.</string><string name="permission">Accessibility is off. Enable it to control the phone.</string>
+<string name="cd_login">Open Muse login</string><string name="cd_send">Send command</string>
+<string name="warning">Sensitive apps are blocked. Muse replies can be slow.</string>
+</resources>
