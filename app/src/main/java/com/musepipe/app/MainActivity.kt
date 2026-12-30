@@ -430,8 +430,7 @@ fun BridgePoll(
                 runCatching {
                     val o = JSONObject(r.trim().removeSurrounding("\"").replace("\\\"", "\""))
                     onSession(LoginSession.classify(
-                        o.optBoolean("composer"), o.optBoolean("login"), o.optBoolean("ready")
-                    )
+                        o.optBoolean("composer"), o.optBoolean("login"), o.optBoolean("ready")))
                 }
             }
             w.evaluateJavascript(
