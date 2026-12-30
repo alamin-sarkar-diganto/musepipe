@@ -10,4 +10,14 @@
 <string name="offline">Offline. Check connection.</string><string name="permission">Accessibility is off. Enable it to control the phone.</string>
 <string name="cd_login">Open Muse login</string><string name="cd_send">Send command</string>
 <string name="warning">Sensitive apps are blocked. Muse replies can be slow.</string>
+<string name="pause_control">Pause phone control</string>
+<string name="confirm_title">Run this risky action?</string>
+<string name="confirm_run">Run</string>
+<string name="confirm_cancel">Cancel</string>
+<string name="copy_log">Copy log</string>
+<string name="clear_log">Clear log</string>
+<string name="quick_settings">Settings</string>
+<string name="quick_read">What is on screen?</string>
+<string name="quick_home">Go home</string>
+<string name="quick_back">Go back</string>
 </resources>

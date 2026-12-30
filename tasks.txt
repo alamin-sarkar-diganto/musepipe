@@ -2,3 +2,8 @@
 2. Accessibility service tap/swipe/type/open/read
 3. Muse WebView bridge UI + states
 4. Build APK same signing + gates
+5. Multi-step plan (array of actions, sequential execute)
+6. Safety guard + pause kill-switch + confirm risky actions
+7. Long-press / scroll / wait / recents / notifications actions
+8. Loop guard (max steps, repeat stop) + log copy/clear
+9. Quick commands + version 0.2.0
