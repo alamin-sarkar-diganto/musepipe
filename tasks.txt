@@ -7,3 +7,4 @@
 7. Long-press / scroll / wait / recents / notifications actions
 8. Loop guard (max steps, repeat stop) + log copy/clear
 9. Quick commands + version 0.2.0
+10. Login/session fix (full-screen persistent WebView, picker toolbar, saved chat) + clean UI polish v0.3.0
