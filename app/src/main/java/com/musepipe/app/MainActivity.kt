@@ -28,7 +28,7 @@ sealed interface UiState{data object Loading:UiState;data object Empty:UiState
 data class Ready(val log:List<String>):UiState;data class Error(val msg:String):UiState
 data object Offline:UiState;data object PermissionDenied:UiState}
 class PipeViewModel:ViewModel(){private val _s=MutableStateFlow<UiState>(UiState.Empty)
-val state:StateFlow<UiState>=_s.asStateFlow();private val log=mutableListOf<String>()
+val state = _s.asStateFlow();private val log=mutableListOf<String>()
 fun add(m:String){log.add(0,m);_s.value=UiState.Ready(log.toList())}
 fun loading(){_s.value=UiState.Loading};fun error(m:String){_s.value=UiState.Error(m)}
 fun offline(){_s.value=UiState.Offline};fun denied(){_s.value=UiState.PermissionDenied}
