@@ -11,9 +11,8 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -28,8 +27,10 @@ import org.json.JSONObject
 object CliHost {
     enum class Status { OFF, CONNECTING, ONLINE, ERROR }
 
-    var status by mutableStateOf(Status.OFF); private set
-    var lastEvent by mutableStateOf(""); private set
+    private val _status = MutableStateFlow(Status.OFF)
+    val status: StateFlow<Status> = _status
+    private val _lastEvent = MutableStateFlow("")
+    val lastEvent: StateFlow<String> = _lastEvent
 
     private var appContext: Context? = null
     private var client: PipeMqtt? = null
@@ -69,7 +70,7 @@ object CliHost {
 
     fun setPaused(c: Context, pause: Boolean) {
         prefs(c).edit().putBoolean("cli_paused", pause).apply()
-        lastEvent = if (pause) "CLI control paused (kill switch)" else "CLI control resumed"
+        _lastEvent.value = if (pause) "CLI control paused (kill switch)" else "CLI control resumed"
     }
 
     /** Revoke: new room+key, old pairing code dies immediately. */
@@ -79,7 +80,7 @@ object CliHost {
             .putString("cli_room", PipeCrypto.newRoom())
             .putString("cli_key", PipeCrypto.b64url(PipeCrypto.newKey()))
             .apply()
-        lastEvent = "Pairing regenerated; old code revoked"
+        _lastEvent.value = "Pairing regenerated; old code revoked"
         if (enabled(c)) start()
     }
 
@@ -89,7 +90,7 @@ object CliHost {
         ensurePairing(c)
         val gen = ++generation
         runCatching { client?.close() }
-        status = Status.CONNECTING
+        _status.value = Status.CONNECTING
         Thread({ connectLoop(c, gen) }, "musepipe-cli-host").apply { isDaemon = true }.start()
     }
 
@@ -97,7 +98,7 @@ object CliHost {
         generation++
         runCatching { client?.close() }
         client = null
-        status = Status.OFF
+        _status.value = Status.OFF
     }
 
     private fun connectLoop(c: Context, gen: Int) {
@@ -107,18 +108,18 @@ object CliHost {
             val key = PipeCrypto.unb64url(prefs(c).getString("cli_key", "") ?: "") ?: return
             val mqtt = PipeMqtt(BROKER_HOST, BROKER_PORT, "musepipe-phone-${PipeCrypto.hex(4)}",
                 onMessage = { _, payload -> handle(c, room, key, payload) },
-                onClosed = { if (gen == generation && enabled(c)) status = Status.ERROR })
+                onClosed = { if (gen == generation && enabled(c)) _status.value = Status.ERROR })
             client = mqtt
             try {
                 mqtt.connect("musepipe/v1/$room/cmd")
                 if (gen != generation) { mqtt.close(); return }
-                status = Status.ONLINE
+                _status.value = Status.ONLINE
                 backoffMs = 2_000L
-                lastEvent = "CLI host online"
+                _lastEvent.value = "CLI host online"
                 while (gen == generation && enabled(c) && mqtt.connected) Thread.sleep(2_000)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Exception) {
-                if (gen == generation && enabled(c)) status = Status.ERROR
+                if (gen == generation && enabled(c)) _status.value = Status.ERROR
             }
             runCatching { mqtt.close() }
             if (gen == generation && enabled(c)) {
@@ -186,7 +187,7 @@ object CliHost {
             } catch (e: Exception) {
             res.put("ok", false).put("result", "Error: ${e.message}")
         }
-        lastEvent = "CLI ${req.optString("cmd")} -> ${res.optString("result").take(60)}"
+        _lastEvent.value = "CLI ${req.optString("cmd")} -> ${res.optString("result").take(60)}"
         publish(room, key, res)
     }
 
@@ -210,7 +211,8 @@ object CliHost {
 
 object PipeKeepAlive {
     private var appContext: Context? = null
-    var running by mutableStateOf(false); internal set
+    internal val _running = MutableStateFlow(false)
+    val running: StateFlow<Boolean> = _running
 
     fun init(context: Context) { appContext = context.applicationContext }
 
@@ -239,7 +241,7 @@ class PipeHostService : Service() {
         super.onCreate()
         CliHost.init(this)
         PipeKeepAlive.init(this)
-        PipeKeepAlive.running = true
+        PipeKeepAlive._running.value = true
         startForegroundWithNotification()
         acquireWakeLock()
         watchLoop()
@@ -253,7 +255,7 @@ class PipeHostService : Service() {
 
     override fun onDestroy() {
         watching = false
-        PipeKeepAlive.running = false
+        PipeKeepAlive._running.value = false
         runCatching { wakeLock?.release() }
         wakeLock = null
         super.onDestroy()

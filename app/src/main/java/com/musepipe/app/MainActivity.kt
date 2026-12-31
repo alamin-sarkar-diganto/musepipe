@@ -285,8 +285,7 @@ fun AppScreen(vm: PipeViewModel = viewModel()) {
     var command by remember { mutableStateOf("") }; var showWeb by remember { mutableStateOf(false) }
     var session by remember { mutableStateOf(SessionState.Unknown) }
     var pageUrl by remember { mutableStateOf(prefs.getString("chat_url", "") ?: "") }
-    var wide by remember { mutableStateOf(prefs.getBoolean("wide", false)) }
-    var popupTick by remember { mutableStateOf(0) }
+    var wide by remember { mutableStateOf(prefs.getBoolean("wide", false)) }; var popupTick by remember { mutableStateOf(0) }
     var paused by remember { mutableStateOf(vm.paused) }; var pending by remember { mutableStateOf<PipeAction?>(null) }
     val guard = remember { LoopGuard() }
 
@@ -303,14 +302,10 @@ fun AppScreen(vm: PipeViewModel = viewModel()) {
     WebHolder.onPage = { url -> pageUrl = url }
 
     val web = remember(showWeb) {
-        if (showWeb) WebHolder.obtain(ctx, LoginSession.startUrl(pageUrl), wide) else WebHolder.web
-    }
-
-    BridgePoll(showWeb, vm, guard, paused, onSession = { session = it },
-        onPending = { pending = it })
+        if (showWeb) WebHolder.obtain(ctx, LoginSession.startUrl(pageUrl), wide) else WebHolder.web }
+    BridgePoll(showWeb, vm, guard, paused, onSession = { session = it }, onPending = { pending = it })
     BackHandler(enabled = showWeb) {
-        val popup = WebHolder.popup
-        val w = WebHolder.web
+        val popup = WebHolder.popup; val w = WebHolder.web
         when {
             popup != null -> { WebHolder.popup = null; popupTick++ }
             w != null && w.canGoBack() -> w.goBack()
@@ -370,15 +365,12 @@ fun AppScreen(vm: PipeViewModel = viewModel()) {
                     loading = state is UiState.Loading, paused = paused,
                     onPaused = { paused = it; vm.paused = it; CliHost.setPaused(ctx, it); vm.add(if (it) "Paused" else "Resumed") },
                     onLogin = { showWeb = true },
-                    onAccessibility = {
-                        ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                    },
+                    onAccessibility = { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                     onRead = {
                         val s = PipeAccessibilityService.instance
                         if (s == null) vm.denied() else vm.add(s.readScreen().take(800))
                     },
-                    onQuick = { command = it },
-                    onHomeBack = { home ->
+                    onQuick = { command = it }, onHomeBack = { home ->
                         val svc = PipeAccessibilityService.instance
                         if (svc == null) vm.denied()
                         else vm.add((if (home) "Home" else "Back") + " -> " +
@@ -746,6 +738,8 @@ fun CliCard(vm: PipeViewModel) {
     var killSwitch by remember { mutableStateOf(CliHost.paused(ctx)) }
     var codeTick by remember { mutableStateOf(0) }
     val code = remember(codeTick) { CliHost.pairingCode(ctx) }
+    val cliStatus by CliHost.status.collectAsStateWithLifecycle()
+    val cliEvent by CliHost.lastEvent.collectAsStateWithLifecycle()
     Card(
         shape = RoundedCornerShape(Spacing.Radius),
         colors = CardDefaults.cardColors(containerColor = Tokens.Surface),
@@ -759,17 +753,17 @@ fun CliCard(vm: PipeViewModel) {
             Text(stringResource(R.string.cli_hint), color = Tokens.Muted,
                 style = MaterialTheme.typography.bodyMedium)
             Text(
-                when (CliHost.status) {
+                when (cliStatus) {
                     CliHost.Status.ONLINE -> stringResource(R.string.cli_online)
                     CliHost.Status.CONNECTING -> stringResource(R.string.cli_connecting)
                     CliHost.Status.ERROR -> stringResource(R.string.cli_error)
                     CliHost.Status.OFF -> stringResource(R.string.cli_off)
                 },
-                color = if (CliHost.status == CliHost.Status.ONLINE) Tokens.Accent else Tokens.Muted,
+                color = if (cliStatus == CliHost.Status.ONLINE) Tokens.Accent else Tokens.Muted,
                 style = MaterialTheme.typography.labelLarge
             )
-            if (CliHost.lastEvent.isNotEmpty()) {
-                Text(CliHost.lastEvent, color = Tokens.Muted,
+            if (cliEvent.isNotEmpty()) {
+                Text(cliEvent, color = Tokens.Muted,
                     style = MaterialTheme.typography.bodyMedium)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
