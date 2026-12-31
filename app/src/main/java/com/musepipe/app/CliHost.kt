@@ -36,6 +36,7 @@ object CliHost {
     private var appContext: Context? = null
     private var client: PipeMqtt? = null
     @Volatile private var generation = 0
+    @Volatile private var lastScreen: String? = null
 
     private fun prefs(c: Context) = c.getSharedPreferences("musepipe", Context.MODE_PRIVATE)
 
@@ -189,7 +190,7 @@ object CliHost {
                     val svc = requireService(c, res) ?: return publish(room, key, res)
                     res.put("ok", true).put("result", "screen")
                         .put("package", svc.currentPackage())
-                        .put("screen", svc.readScreen())
+                        .put("screen", screenReply(req, svc))
                 }
                 "action" -> {
                     val svc = requireService(c, res) ?: return publish(room, key, res)
@@ -204,7 +205,7 @@ object CliHost {
                             .put("exec_ms", System.currentTimeMillis() - actStart)
                         if (action is PipeAction.Wait) Thread.sleep(action.ms)
                         res.put("package", svc.currentPackage())
-                            .put("screen", svc.readScreen())
+                            .put("screen", screenReply(req, svc))
                     }
                 }
                 "plan" -> {
@@ -246,7 +247,7 @@ object CliHost {
                         .put("results", results).put("steps", steps)
                         .put("exec_ms", System.currentTimeMillis() - planStart)
                         .put("package", svc.currentPackage())
-                        .put("screen", svc.readScreen())
+                        .put("screen", screenReply(req, svc))
                 }
                 else -> res.put("ok", false).put("result", "unknown cmd")
             }
@@ -298,6 +299,15 @@ object CliHost {
         val svc = PipeAccessibilityService.instance
         if (svc == null) res.put("ok", false).put("result", "Accessibility is off on the phone")
         return svc
+    }
+
+    /** Screen field per req "screen" mode: full|short|diff|none (plan default diff). */
+    private fun screenReply(req: JSONObject, svc: PipeAccessibilityService): String {
+        val mode = req.optString("screen").ifEmpty { if (req.optString("cmd") == "plan") "diff" else "full" }
+        val now = svc.readScreen()
+        val out = ScreenReply.apply(mode, now, lastScreen)
+        lastScreen = now
+        return out
     }
 
     private fun isFailed(out: String): Boolean =

@@ -182,6 +182,7 @@ def send_command(room, key, payload, timeout):
 def main():
     ap = argparse.ArgumentParser(prog="musepipe", description="MusePipe CLI connector")
     ap.add_argument("--timeout", type=float, default=30)
+    ap.add_argument("--screen", choices=["full","short","diff","none"], default=None, help="screen reply size (plan default: diff)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("pair", help="save pairing code from stdin (0600)")
     sub.add_parser("ping"); sub.add_parser("status"); sub.add_parser("read"); sub.add_parser("map"); sub.add_parser("wake"); sub.add_parser("sleep"); sub.add_parser("apps"); sub.add_parser("daemon", help="persistent connection: one JSON payload per stdin line")
@@ -272,6 +273,7 @@ def main():
         finally:
             mqtt.close()
         return
+    if args.screen: payload["screen"] = args.screen
     t0 = time.time()
     res = send_command(room, key, payload, args.timeout)
     res["latency_ms"] = round((time.time() - t0) * 1000)
