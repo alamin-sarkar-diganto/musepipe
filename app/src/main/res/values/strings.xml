@@ -39,6 +39,7 @@
 <string name="cli_enable">Enable CLI host</string>
 <string name="cli_kill">Kill switch (pause CLI control)</string>
 <string name="cli_copy">Copy pairing code</string>
+<string name="call_rem">Call Rem</string>
 <string name="cli_revoke">Revoke / new code</string>
 <string name="cli_battery">Allow background running</string>
 <string name="api_key_hint">Gemini API key (empty = Muse bridge)</string>

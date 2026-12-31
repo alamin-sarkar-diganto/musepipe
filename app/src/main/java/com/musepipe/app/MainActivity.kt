@@ -982,7 +982,7 @@ fun HomeTab(vm: PipeViewModel, onAccessibility: () -> Unit) {
             vm.add("Pipe on. Muse opened: tap call for Rem")
         }
     }, modifier = Modifier.fillMaxWidth().height(Spacing.D60), shape = RoundedCornerShape(50)) {
-        Text("Call Rem", style = MaterialTheme.typography.titleLarge)
+        Text(stringResource(R.string.call_rem), style = MaterialTheme.typography.titleLarge)
     }
     SectionLabel("Status")
     GroupCard {
