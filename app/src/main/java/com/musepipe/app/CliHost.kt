@@ -142,7 +142,7 @@ object CliHost {
                         .put("accessibility", svc != null)
                         .put("paused", paused(c))
                         .put("package", svc?.currentPackage() ?: "")
-                        .put("version", "0.5.0")
+                        .put("version", runCatching { c.packageManager.getPackageInfo(c.packageName, 0).versionName }.getOrNull() ?: "unknown")
                 }
                 "read" -> {
                     val svc = requireService(c, res) ?: return publish(room, key, res)
@@ -157,7 +157,9 @@ object CliHost {
                     else if (SafetyGuard.needsConfirm(action))
                         res.put("ok", false).put("result", "Refused: risky action needs in-app confirmation")
                     else {
-                        res.put("ok", true).put("result", svc.execute(action))
+                        val out = svc.execute(action)
+                        val failed = out.startsWith("Error") || out.startsWith("Not found") || out.startsWith("Blocked") || out.startsWith("Type failed") || out.startsWith("No ") || out.startsWith("Gesture failed") || out.startsWith("App not found") || out.startsWith("Timeout") || out.startsWith("Clear failed") || out.startsWith("Enter failed")
+                        res.put("ok", !failed).put("result", out)
                         if (action is PipeAction.Wait) Thread.sleep(action.ms)
                         res.put("package", svc.currentPackage())
                             .put("screen", svc.readScreen())

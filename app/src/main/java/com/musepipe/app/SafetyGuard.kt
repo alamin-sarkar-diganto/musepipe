@@ -16,6 +16,7 @@ object SafetyGuard {
     /** True when the user must confirm in-app before this action runs. */
     fun needsConfirm(action: PipeAction): Boolean = when (action) {
         is PipeAction.Tap -> riskyTapWords.any { action.text.contains(it, ignoreCase = true) }
+        is PipeAction.TapDesc -> riskyTapWords.any { action.text.contains(it, ignoreCase = true) }
         is PipeAction.Open -> isBlockedPackage(action.pkg)
         else -> false
     }

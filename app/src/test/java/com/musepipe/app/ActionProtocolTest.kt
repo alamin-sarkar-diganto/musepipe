@@ -14,4 +14,10 @@ assertEquals(ActionProtocol.MAX_PLAN_STEPS,ActionProtocol.parsePlan(raw).size)}
 assertEquals(PipeAction.ScrollDown,ActionProtocol.parse("{\"action\":\"scroll_down\"}"))
 assertEquals(PipeAction.Wait(5000L),ActionProtocol.parse("{\"action\":\"wait\",\"ms\":99999}"))
 assertEquals(PipeAction.Recents,ActionProtocol.parse("{\"action\":\"recents\"}"))}
+@Test fun v054(){assertEquals(PipeAction.Find("Chats"),ActionProtocol.parse("{\"action\":\"find\",\"text\":\"Chats\"}"))
+assertEquals(PipeAction.WaitFor("Chats",30000L),ActionProtocol.parse("{\"action\":\"wait_for\",\"text\":\"Chats\",\"ms\":99999}"))
+assertEquals(PipeAction.ClearText,ActionProtocol.parse("{\"action\":\"clear_text\"}"))
+assertEquals(PipeAction.PressEnter,ActionProtocol.parse("{\"action\":\"press_enter\"}"))
+assertEquals(PipeAction.OpenUrl("https://example.com"),ActionProtocol.parse("{\"action\":\"open_url\",\"url\":\"https://example.com\"}"))
+assertEquals(PipeAction.TapDesc("Send"),ActionProtocol.parse("{\"action\":\"tap_desc\",\"text\":\"Send\"}"))}
 @Test fun ignore(){assertNull(ActionProtocol.parse("IGNORE"))}}

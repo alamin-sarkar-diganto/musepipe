@@ -16,6 +16,12 @@ sealed interface PipeAction {
     data class Wait(val ms: Long) : PipeAction
     data object Recents : PipeAction
     data object Notifications : PipeAction
+    data class Find(val text: String) : PipeAction
+    data class WaitFor(val text: String, val ms: Long) : PipeAction
+    data object ClearText : PipeAction
+    data object PressEnter : PipeAction
+    data class OpenUrl(val url: String) : PipeAction
+    data class TapDesc(val text: String) : PipeAction
 }
 
 object ActionProtocol {
@@ -27,7 +33,7 @@ object ActionProtocol {
             "or a plan array of up to $MAX_PLAN_STEPS actions " +
             "[{\"action\":\"open\",\"package\":\"com.android.settings\"},{\"action\":\"tap\",\"text\":\"Display\"}]. " +
             "Actions: tap text, tap_at x y (0-1000), swipe x1 y1 x2 y2, type text, " +
-            "open package, long_press text, scroll_down, scroll_up, wait ms (max 5000), recents, notifications, read, back, home, done. No other text."
+            "open package, long_press text, scroll_down, scroll_up, wait ms (max 5000), wait_for text ms, find text, clear_text, press_enter, open_url url, tap_desc text, recents, notifications, read, back, home, done. No other text."
 
     fun parse(raw: String): PipeAction? = parseObject(raw)
 
@@ -64,6 +70,12 @@ object ActionProtocol {
             "wait" -> PipeAction.Wait((num("ms")?.toLong() ?: 1000L).coerceIn(0L, 5000L))
             "recents" -> PipeAction.Recents
             "notifications" -> PipeAction.Notifications
+            "find" -> str("text")?.let { PipeAction.Find(it) }
+            "wait_for" -> str("text")?.let { PipeAction.WaitFor(it, (num("ms")?.toLong() ?: 10000L).coerceIn(0L, 30000L)) }
+            "clear_text" -> PipeAction.ClearText
+            "press_enter" -> PipeAction.PressEnter
+            "open_url" -> str("url")?.let { PipeAction.OpenUrl(it) }
+            "tap_desc" -> str("text")?.let { PipeAction.TapDesc(it) }
             else -> null
         }
     }

@@ -306,7 +306,7 @@ fun AppScreen(vm: PipeViewModel = viewModel()) {
     var session by remember { mutableStateOf(SessionState.Unknown) }
     var pageUrl by remember { mutableStateOf(prefs.getString("chat_url", "") ?: "") }
     var wide by remember { mutableStateOf(prefs.getBoolean("wide", false)) }; var popupTick by remember { mutableStateOf(0) }
-    var paused by remember { mutableStateOf(vm.paused) }; var pending by remember { mutableStateOf<PipeAction?>(null) }
+    var paused by remember { mutableStateOf(CliHost.paused(ctx).also { vm.paused = it }) }; var pending by remember { mutableStateOf<PipeAction?>(null) }
     val guard = remember { LoopGuard() }
 
     val fileLauncher = rememberFileLauncher()
