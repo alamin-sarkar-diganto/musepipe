@@ -31,6 +31,26 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -355,75 +375,65 @@ fun AppScreen(vm: PipeViewModel = viewModel()) {
                 }
             )
         } else {
-            Column(
-                Modifier.padding(pad).padding(Spacing.Lg).fillMaxSize().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(Spacing.Md)
-            ) {
-                HeaderCard(session = session, savedChat = pageUrl)
-                CommandCard(
-                    command = command, onCommand = { command = it },
-                    loading = state is UiState.Loading, paused = paused,
-                    onPaused = { paused = it; vm.paused = it; CliHost.setPaused(ctx, it); vm.add(if (it) "Paused" else "Resumed") },
-                    onLogin = { showWeb = true },
-                    onAccessibility = { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-                    onRead = {
-                        val s = PipeAccessibilityService.instance
-                        if (s == null) vm.denied() else vm.add(s.readScreen().take(800))
-                    },
-                    onQuick = { command = it }, onHomeBack = { home ->
-                        val svc = PipeAccessibilityService.instance
-                        if (svc == null) vm.denied()
-                        else vm.add((if (home) "Home" else "Back") + " -> " +
-                            svc.execute(if (home) PipeAction.Home else PipeAction.Back))
-                    },
-                    onSend = {
-                        val key = prefs.getString("api_key", "").orEmpty()
-                        if (!isOnline(ctx)) { vm.offline() } else if (key.isNotEmpty()) {
-                            vm.runApi(command, key,
-                                prefs.getString("api_model", ApiBrain.DEFAULT_MODEL) ?: ApiBrain.DEFAULT_MODEL,
-                                guard) { pending = it }
-                        } else {
+            TabbedScreen(
+                vm = vm, state = state, prefs = prefs, session = session, savedChat = pageUrl,
+                command = command, onCommand = { command = it },
+                paused = paused,
+                onPaused = { paused = it; vm.paused = it; CliHost.setPaused(ctx, it); vm.add(if (it) "Paused" else "Resumed") },
+                onLogin = { showWeb = true },
+                onAccessibility = { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                onRead = {
+                    val svc = PipeAccessibilityService.instance
+                    if (svc == null) vm.denied() else vm.add(svc.readScreen().take(800))
+                },
+                onQuick = { command = it },
+                onHomeBack = { home ->
+                    val svc = PipeAccessibilityService.instance
+                    if (svc == null) vm.denied()
+                    else vm.add((if (home) "Home" else "Back") + " -> " +
+                        svc.execute(if (home) PipeAction.Home else PipeAction.Back))
+                },
+                onSend = {
+                    val key = prefs.getString("api_key", "").orEmpty()
+                    if (!isOnline(ctx)) { vm.offline() } else if (key.isNotEmpty()) {
+                        vm.runApi(command, key,
+                            prefs.getString("api_model", ApiBrain.DEFAULT_MODEL) ?: ApiBrain.DEFAULT_MODEL,
+                            guard) { pending = it }
+                    } else {
                         val svc = PipeAccessibilityService.instance
                         if (svc == null) { vm.denied() } else {
-                        guard.reset(); vm.loading()
-                        val prompt = ActionProtocol.prompt(command, svc.readScreen())
-                        val clip = ctx.getSystemService(ClipboardManager::class.java)
-                        clip.setPrimaryClip(ClipData(
-                            ClipDescription("musepipe", arrayOf(ClipDescription.MIMETYPE_TEXT_PLAIN)),
-                            ClipData.Item(prompt)))
-                        showWeb = true
-                        val w = WebHolder.obtain(ctx, LoginSession.startUrl(pageUrl), wide)
-                        w.postDelayed({
-                            val js = "(function(){var t=document.querySelector(" +
-                                "'textarea,[contenteditable=true]');if(!t)return 'no-composer';" +
-                                "t.focus();document.execCommand('insertText',false," +
-                                JSONObject.quote(prompt) + ");return 'filled';})()"
-                            w.evaluateJavascript(js) { r ->
-                                vm.add("Prompt ready: $r. Press send in Muse; reply auto-executes.")
-                            }
-                        }, 1200)
-                    } }
+                            guard.reset(); vm.loading()
+                            val prompt = ActionProtocol.prompt(command, svc.readScreen())
+                            val clip = ctx.getSystemService(ClipboardManager::class.java)
+                            clip.setPrimaryClip(ClipData(
+                                ClipDescription("musepipe", arrayOf(ClipDescription.MIMETYPE_TEXT_PLAIN)),
+                                ClipData.Item(prompt)))
+                            showWeb = true
+                            val w = WebHolder.obtain(ctx, LoginSession.startUrl(pageUrl), wide)
+                            w.postDelayed({
+                                val js = "(function(){var t=document.querySelector(" +
+                                    "'textarea,[contenteditable=true]');if(!t)return 'no-composer';" +
+                                    "t.focus();document.execCommand('insertText',false," +
+                                    JSONObject.quote(prompt) + ");return 'filled';})()"
+                                w.evaluateJavascript(js) { r ->
+                                    vm.add("Prompt ready: $r. Press send in Muse; reply auto-executes.")
+                                }
+                            }, 1200)
+                        }
                     }
-                )
-                CliCard(vm)
-                ApiCard(prefs)
-                LogCard(
-                    state = state,
-                    onCopy = {
-                        val clip = ctx.getSystemService(ClipboardManager::class.java)
-                        clip.setPrimaryClip(ClipData(
-                            ClipDescription("musepipe-log", arrayOf(ClipDescription.MIMETYPE_TEXT_PLAIN)),
-                            ClipData.Item(vm.logText())))
-                        vm.add("Log copied")
-                    },
-                    onClear = { vm.clear() },
-                    onRetry = { vm.retry() }
-                )
-            }
+                },
+                onCopyLog = {
+                    val clip = ctx.getSystemService(ClipboardManager::class.java)
+                    clip.setPrimaryClip(ClipData(
+                        ClipDescription("musepipe-log", arrayOf(ClipDescription.MIMETYPE_TEXT_PLAIN)),
+                        ClipData.Item(vm.logText())))
+                    vm.add("Log copied")
+                }
+            )
         }
     }
 
-    ConfirmPending(pending, vm) { pending = null }
+        ConfirmPending(pending, vm) { pending = null }
 
 }
 
@@ -826,4 +836,265 @@ fun ApiCard(prefs: SharedPreferences) {
         singleLine = true,
         modifier = Modifier.fillMaxWidth()
     )
+}
+
+// ---- Clean grouped-list UI (v0.5.3 preview) + liquid-glass squish dock ----
+// Glass + squish ONLY on dock (chrome); content solid clean per ios-liquid-glass skill.
+enum class PipeTab(val label: String, val glyph: String) {
+    Home("Home", "⌂"), Control("Control", "◎"), Bridge("Bridge", "⇄"), Activity("Activity", "☰")
+}
+
+@Composable
+fun SectionLabel(text: String) {
+    Text(text.uppercase(), color = Tokens.Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = Spacing.Xs, top = Spacing.Sm))
+}
+
+@Composable
+fun GroupCard(content: @Composable () -> Unit) {
+    Surface(shape = RoundedCornerShape(Spacing.D28), color = Tokens.White,
+        shadowElevation = Spacing.D1, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = Spacing.D20, vertical = Spacing.CardPad)) { content() }
+    }
+}
+
+@Composable
+fun GroupRow(title: String, subtitle: String? = null, trailing: String? = null,
+             trailingColor: Color = Tokens.Muted, titleColor: Color = Tokens.Text,
+             onClick: (() -> Unit)? = null, divider: Boolean = true,
+             switch: @Composable (() -> Unit)? = null) {
+    Column {
+        Row(Modifier.fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable { onClick() }.semantics { role = Role.Button } else Modifier)
+            .padding(vertical = Spacing.RowPad),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, color = titleColor, style = MaterialTheme.typography.titleLarge)
+                if (subtitle != null) Text(subtitle, color = Tokens.Muted, style = MaterialTheme.typography.bodyMedium)
+            }
+            if (trailing != null) Text(trailing, color = trailingColor, style = MaterialTheme.typography.bodyLarge)
+            if (switch != null) switch()
+        }
+        if (divider) HorizontalDivider(color = Tokens.Divider)
+    }
+}
+
+@Composable
+fun GlassDock(tab: PipeTab, onTab: (PipeTab) -> Unit) {
+    // Frosted liquid-glass chrome: translucent white, bright rim, soft shadow.
+    // Squish: press scale 0.94 + selected pill spring morph (scaleX/scaleY).
+    Box(Modifier.fillMaxWidth().padding(horizontal = Spacing.D20, vertical = Spacing.RowPad)) {
+        Row(
+            Modifier.fillMaxWidth()
+                .shadow(Spacing.Md, RoundedCornerShape(50), clip = false)
+                .clip(RoundedCornerShape(50))
+                .background(Tokens.Glass)
+                .border(Spacing.D1, Tokens.GlassRim, RoundedCornerShape(50))
+                .padding(Spacing.CardPad),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            PipeTab.entries.forEach { t ->
+                val interaction = remember { MutableInteractionSource() }
+                val pressed by interaction.collectIsPressedAsState()
+                val selected = t == tab
+                val scale by animateFloatAsState(
+                    targetValue = when { pressed -> 0.94f; selected -> 1f; else -> 0.98f },
+                    animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow),
+                    label = "dockSquish")
+                val pillW by animateFloatAsState(
+                    targetValue = if (selected) 1f else 0.82f,
+                    animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMediumLow),
+                    label = "dockPill")
+                Column(
+                    Modifier.weight(1f).height(Spacing.D56)
+                        .graphicsLayer { scaleX = scale * pillW; scaleY = scale }
+                        .clip(RoundedCornerShape(50))
+                        .background(if (selected) Tokens.Accent else Color.Transparent)
+                        .clickable(interactionSource = interaction, indication = null) { onTab(t) }
+                        .semantics { role = Role.Tab; contentDescription = t.label },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(t.glyph, style = MaterialTheme.typography.titleLarge, color = if (selected) Tokens.White else Tokens.Muted)
+                    Text(t.label, style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) Tokens.White else Tokens.Muted, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TabbedScreen(
+    vm: PipeViewModel, state: UiState, prefs: SharedPreferences,
+    session: SessionState, savedChat: String,
+    command: String, onCommand: (String) -> Unit,
+    paused: Boolean, onPaused: (Boolean) -> Unit,
+    onLogin: () -> Unit, onAccessibility: () -> Unit, onRead: () -> Unit,
+    onQuick: (String) -> Unit, onHomeBack: (Boolean) -> Unit, onSend: () -> Unit,
+    onCopyLog: () -> Unit
+) {
+    var tab by remember { mutableStateOf(PipeTab.Home) }
+    Box(Modifier.fillMaxSize().background(Tokens.Bg)) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(horizontal = Spacing.D20).padding(top = Spacing.D28, bottom = Spacing.D120),
+            verticalArrangement = Arrangement.spacedBy(Spacing.RowPad)
+        ) {
+            Text(stringResource(R.string.title), style = MaterialTheme.typography.headlineLarge, color = Tokens.Text)
+            Text(when (tab) {
+                PipeTab.Home -> "Phone control"
+                PipeTab.Control -> "Control"
+                PipeTab.Bridge -> "Bridge"
+                PipeTab.Activity -> "Activity"
+            }, color = Tokens.Muted, style = MaterialTheme.typography.bodyLarge)
+            when (tab) {
+                PipeTab.Home -> HomeTab(vm, onAccessibility)
+                PipeTab.Control -> ControlTab(paused, onPaused, onRead, onQuick, onHomeBack)
+                PipeTab.Bridge -> BridgeTab(prefs, session, savedChat, command, onCommand,
+                    state is UiState.Loading, onLogin, onSend)
+                PipeTab.Activity -> ActivityTab(state, onCopyLog, { vm.clear() }, { vm.retry() })
+            }
+        }
+        Box(Modifier.align(Alignment.BottomCenter)) { GlassDock(tab) { tab = it } }
+    }
+}
+
+@Composable
+fun HomeTab(vm: PipeViewModel, onAccessibility: () -> Unit) {
+    val ctx = LocalContext.current
+    var enabled by remember { mutableStateOf(CliHost.enabled(ctx)) }
+    var codeTick by remember { mutableStateOf(0) }
+    var showCode by remember { mutableStateOf(false) }
+    val code = remember(codeTick) { CliHost.pairingCode(ctx) }
+    val cliStatus by CliHost.status.collectAsStateWithLifecycle()
+    val cliEvent by CliHost.lastEvent.collectAsStateWithLifecycle()
+    val a11yOn = PipeAccessibilityService.instance != null
+    SectionLabel("Status")
+    GroupCard {
+        GroupRow("Accessibility", if (a11yOn) "Phone control allowed" else "Tap to enable",
+            trailing = if (a11yOn) "On" else "Off",
+            trailingColor = if (a11yOn) Tokens.Accent else Tokens.Error,
+            onClick = onAccessibility)
+        GroupRow("CLI host", "Rem can connect",
+            trailing = when (cliStatus) {
+                CliHost.Status.ONLINE -> "Online"
+                CliHost.Status.CONNECTING -> "Connecting"
+                CliHost.Status.ERROR -> "Reconnecting"
+                CliHost.Status.OFF -> "Off"
+            },
+            trailingColor = if (cliStatus == CliHost.Status.ONLINE) Tokens.Accent else Tokens.Muted,
+            divider = false)
+    }
+    if (cliEvent.isNotEmpty()) Text(cliEvent, color = Tokens.Muted, style = MaterialTheme.typography.bodyMedium)
+    SectionLabel("CLI connector")
+    GroupCard {
+        GroupRow("Enable CLI host", "Encrypted commands only", switch = {
+            Switch(checked = enabled, onCheckedChange = {
+                enabled = it; CliHost.setEnabled(ctx, it)
+                vm.add(if (it) "CLI host enabled" else "CLI host disabled")
+            })
+        })
+        GroupRow("Pairing code", if (showCode) code else "Hidden for safety",
+            trailing = if (showCode) null else "Hidden")
+        GroupRow("Copy code", titleColor = Tokens.Accent, onClick = {
+            val clip = ctx.getSystemService(ClipboardManager::class.java)
+            clip.setPrimaryClip(ClipData(
+                ClipDescription("musepipe-pairing", arrayOf(ClipDescription.MIMETYPE_TEXT_PLAIN)),
+                ClipData.Item(code)))
+            vm.add("Pairing code copied. Keep it secret.")
+        })
+        GroupRow(if (showCode) "Hide code" else "Show code", divider = false,
+            onClick = { showCode = !showCode })
+    }
+    Text(stringResource(R.string.revoke_note), color = Tokens.Muted, style = MaterialTheme.typography.bodyMedium)
+    Button(onClick = {
+        CliHost.regenerate(ctx); codeTick++; showCode = false
+        vm.add("Pairing regenerated. Old code revoked.")
+    }, modifier = Modifier.fillMaxWidth().height(Spacing.D60),
+        shape = RoundedCornerShape(50)) {
+        Text(stringResource(R.string.cli_revoke), style = MaterialTheme.typography.titleLarge)
+    }
+}
+
+@Composable
+fun ControlTab(paused: Boolean, onPaused: (Boolean) -> Unit, onRead: () -> Unit,
+               onQuick: (String) -> Unit, onHomeBack: (Boolean) -> Unit) {
+    val ctx = LocalContext.current
+    SectionLabel("Phone control")
+    GroupCard {
+        GroupRow("Pause control", "Off = control allowed", switch = {
+            Switch(checked = paused, onCheckedChange = onPaused)
+        })
+        GroupRow("Background running", "Keep host alive",
+            trailing = if (PipeKeepAlive.batteryExempt(ctx)) "Allowed" else "Allow",
+            trailingColor = Tokens.Accent, divider = false, onClick = {
+                runCatching {
+                    ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                        .setData(Uri.parse("package:" + ctx.packageName)))
+                }
+            })
+    }
+    SectionLabel("Quick actions")
+    GroupCard {
+        GroupRow("Read screen", titleColor = Tokens.Accent, onClick = onRead)
+        GroupRow("Go home", onClick = { onHomeBack(true) })
+        GroupRow("Go back", onClick = { onHomeBack(false) })
+        GroupRow("Open Settings", divider = false,
+            onClick = { onQuick("Open Settings and show Display settings") })
+    }
+    Text(stringResource(R.string.sensitive_blocked), color = Tokens.Muted, style = MaterialTheme.typography.bodyMedium)
+}
+
+@Composable
+fun BridgeTab(prefs: SharedPreferences, session: SessionState, savedChat: String,
+              command: String, onCommand: (String) -> Unit, loading: Boolean,
+              onLogin: () -> Unit, onSend: () -> Unit) {
+    SectionLabel("Bridge · optional")
+    GroupCard {
+        GroupRow("Open Muse", when (session) {
+            SessionState.LoggedIn -> "Muse session active"
+            SessionState.LoginNeeded -> "Muse login needed"
+            SessionState.Loading -> "Working…"
+            SessionState.Unknown -> "Muse login bridge"
+        }, trailing = "›", onClick = onLogin)
+        GroupRow("Gemini API key", "Empty = Muse bridge", trailing = "Hidden", divider = false)
+    }
+    ApiCard(prefs)
+    if (savedChat.isNotEmpty()) Text(savedChat, color = Tokens.Muted, style = MaterialTheme.typography.labelSmall)
+    SectionLabel("Command")
+    OutlinedTextField(command, onCommand,
+        label = { Text(stringResource(R.string.command_label)) },
+        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(Spacing.D20))
+    Button(onClick = onSend, enabled = !loading,
+        modifier = Modifier.fillMaxWidth().height(Spacing.D60), shape = RoundedCornerShape(50)) {
+        Text(if (loading) stringResource(R.string.working) else stringResource(R.string.send),
+            style = MaterialTheme.typography.titleLarge)
+    }
+}
+
+@Composable
+fun ActivityTab(state: UiState, onCopy: () -> Unit, onClear: () -> Unit, onRetry: () -> Unit) {
+    SectionLabel("Activity")
+    GroupCard {
+        when (val s = state) {
+            UiState.Loading -> GroupRow("Working…", divider = false)
+            UiState.Empty -> GroupRow("No commands yet.", "Send a command or pair the CLI.",
+                divider = false)
+            UiState.Offline -> GroupRow("Offline", "Check connection.", divider = false)
+            UiState.PermissionDenied -> GroupRow("Accessibility is off",
+                "Enable it to control the phone.", divider = false)
+            is UiState.Error -> GroupRow("Something failed", "Tap to retry.",
+                divider = false, onClick = onRetry)
+            is UiState.Ready -> Column(Modifier.padding(vertical = Spacing.D12),
+                verticalArrangement = Arrangement.spacedBy(Spacing.D12)) {
+                s.log.take(50).forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = Tokens.Text) }
+            }
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.D12)) {
+        OutlinedButton(onClick = onCopy, modifier = Modifier.weight(1f).height(Spacing.D56),
+            shape = RoundedCornerShape(50)) { Text(stringResource(R.string.copy_log)) }
+        OutlinedButton(onClick = onClear, modifier = Modifier.weight(1f).height(Spacing.D56),
+            shape = RoundedCornerShape(50)) { Text(stringResource(R.string.clear_log)) }
+    }
 }

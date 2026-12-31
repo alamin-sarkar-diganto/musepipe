@@ -44,4 +44,8 @@
 <string name="api_key_hint">Gemini API key (empty = Muse bridge)</string>
 <string name="cli_notif_title">MusePipe CLI host running</string>
 <string name="cli_notif_text">Paired CLI can control this phone; pause anytime in the app</string>
+<string name="revoke_note">Old code stops working after revoke.</string>
+<string name="sensitive_blocked">Sensitive apps stay blocked.</string>
+<string name="command_label">Command for Muse</string>
+<string name="working">Working…</string>
 </resources>
