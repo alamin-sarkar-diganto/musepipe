@@ -969,6 +969,21 @@ fun HomeTab(vm: PipeViewModel, onAccessibility: () -> Unit) {
     val cliStatus by CliHost.status.collectAsStateWithLifecycle()
     val cliEvent by CliHost.lastEvent.collectAsStateWithLifecycle()
     val a11yOn = PipeAccessibilityService.instance != null
+    Button(onClick = {
+        // One tap: pipe on first, then open Muse (voice call inside Muse; no public Muse voice API to embed).
+        if (!CliHost.enabled(ctx)) { enabled = true; CliHost.setEnabled(ctx, true) }
+        if (PipeAccessibilityService.instance == null) {
+            vm.add("Accessibility off: enable MusePipe, then tap Call Rem again")
+            onAccessibility()
+        } else {
+            val muse = ctx.packageManager.getLaunchIntentForPackage("com.facebook.aura")
+            if (muse != null) ctx.startActivity(muse)
+            else runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://muse.ai/"))) }
+            vm.add("Pipe on. Muse opened: tap call for Rem")
+        }
+    }, modifier = Modifier.fillMaxWidth().height(Spacing.D60), shape = RoundedCornerShape(50)) {
+        Text("Call Rem", style = MaterialTheme.typography.titleLarge)
+    }
     SectionLabel("Status")
     GroupCard {
         GroupRow("Accessibility", if (a11yOn) "Phone control allowed" else "Tap to enable",
