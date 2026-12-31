@@ -146,6 +146,9 @@ class Mqtt:
                 return body[2 + tl:].decode()
         return None
 
+    def ping(self):
+        self.sock.sendall(_packet(0xC0, b""))  # PINGREQ, keeps warm connection alive
+
     def close(self):
         try: self.sock.sendall(_packet(0xE0, b""))
         except OSError: pass
@@ -252,26 +255,52 @@ def main():
     else:
         payload = {"cmd": "action", "action": {"action": simple[args.cmd]}}
     if args.cmd == "daemon":
-        mqtt = Mqtt("musepipe-cli-" + secrets.token_hex(4))
-        try:
-            mqtt.subscribe(f"musepipe/v1/{room}/res")
-            for line in sys.stdin:
-                line = line.strip()
-                if not line: continue
-                t0 = time.time(); req_id = secrets.token_hex(6)
-                mqtt.publish(f"musepipe/v1/{room}/cmd", seal(key, dict(json.loads(line), id=req_id)))
-                res = {"ok": False, "result": "timeout"}
+        # Warm daemon: one MQTT connection reused for every line, PINGREQ
+        # keepalive thread (broker drops idle >45s), fast auto-reconnect
+        # (immediate, then 0.5s) so a dropped socket costs ~one connect,
+        # not a fresh TLS+subscribe per command.
+        import threading
+        state = {"mqtt": None}
+        def connect():
+            m = Mqtt("musepipe-cli-" + secrets.token_hex(4))
+            m.subscribe(f"musepipe/v1/{room}/res")
+            state["mqtt"] = m
+            return m
+        def keepalive():
+            while True:
+                time.sleep(20)
+                try:
+                    if state["mqtt"]: state["mqtt"].ping()
+                except OSError:
+                    state["mqtt"] = None
+        connect()
+        threading.Thread(target=keepalive, daemon=True).start()
+        for line in sys.stdin:
+            line = line.strip()
+            if not line: continue
+            t0 = time.time(); req_id = secrets.token_hex(6)
+            payload = dict(json.loads(line), id=req_id)
+            res = {"ok": False, "result": "timeout"}
+            for attempt in range(2):
+                try:
+                    mqtt = state["mqtt"] or connect()
+                    mqtt.publish(f"musepipe/v1/{room}/cmd", seal(key, payload))
+                except OSError:
+                    state["mqtt"] = None
+                    if attempt == 0: continue
+                    res = {"ok": False, "result": "broker connection failed"}
+                    break
                 deadline = time.time() + args.timeout
                 while time.time() < deadline:
-                    raw = mqtt.wait_message(deadline - time.time())
+                    try: raw = mqtt.wait_message(deadline - time.time())
+                    except OSError: raw = None; state["mqtt"] = None; break
                     if raw is None: break
                     try: cand = open_sealed(key, raw)
                     except Exception: continue
                     if cand.get("id") == req_id: res = cand; break
-                res["latency_ms"] = round((time.time() - t0) * 1000)
-                print(json.dumps(res, ensure_ascii=False), flush=True)
-        finally:
-            mqtt.close()
+                break
+            res["latency_ms"] = round((time.time() - t0) * 1000)
+            print(json.dumps(res, ensure_ascii=False), flush=True)
         return
     if args.screen: payload["screen"] = args.screen
     t0 = time.time()

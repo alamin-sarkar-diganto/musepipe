@@ -104,7 +104,7 @@ object CliHost {
     }
 
     private fun connectLoop(c: Context, gen: Int) {
-        var backoffMs = 2_000L
+        var backoffMs = 500L
         while (gen == generation && enabled(c)) {
             val room = prefs(c).getString("cli_room", "") ?: return
             val key = PipeCrypto.unb64url(prefs(c).getString("cli_key", "") ?: "") ?: return
@@ -116,7 +116,7 @@ object CliHost {
                 mqtt.connect("musepipe/v1/$room/cmd")
                 if (gen != generation) { mqtt.close(); return }
                 _status.value = Status.ONLINE
-                backoffMs = 2_000L
+                backoffMs = 500L
                 _lastEvent.value = "CLI host online"
                 while (gen == generation && enabled(c) && mqtt.connected) Thread.sleep(2_000)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
