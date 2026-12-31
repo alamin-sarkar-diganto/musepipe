@@ -53,7 +53,7 @@ return if(dispatchGesture(g,null,null))"Gesture sent" else "Gesture failed"}
 private fun allNodes():List<AccessibilityNodeInfo>{val out=mutableListOf<AccessibilityNodeInfo>()
 fun walk(n:AccessibilityNodeInfo?,d:Int){if(n==null||d>14)return;out.add(n);for(i in 0 until n.childCount)walk(n.getChild(i),d+1)}
 walk(rootInActiveWindow,0);return out}
-private fun editableCandidates():List<AccessibilityNodeInfo>=allNodes().filter{n->
+private fun editableCandidates(): List<AccessibilityNodeInfo> = allNodes().filter{n->
 n.isEditable||n.className?.toString()?.contains("EditText",true)==true||
 (n.isFocusable&&(n.contentDescription?.toString()?.contains("message",true)==true||n.hintText?.toString()?.contains("message",true)==true))}
 private fun findEditable():AccessibilityNodeInfo?{val c=editableCandidates()
@@ -102,6 +102,6 @@ return gesture(r.centerX()*1000f/dm.widthPixels,r.centerY()*1000f/dm.heightPixel
 private fun openUrl(url:String):String{if(!url.startsWith("https://"))return "Error: only https urls"
 val i=Intent(Intent.ACTION_VIEW,Uri.parse(url));i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 return runCatching{startActivity(i);"Opened url"}.getOrElse{"Error: ${it.message}"}}
-private fun findFocused():AccessibilityNodeInfo?=findEditable()?.takeIf{it.isFocused}
+private fun findFocused(): AccessibilityNodeInfo? = findEditable()?.takeIf{it.isFocused}
 private fun openApp(pkg:String):String{val i=packageManager.getLaunchIntentForPackage(pkg)?:return "App not found: $pkg"
 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);startActivity(i);return "Opened $pkg"}}
