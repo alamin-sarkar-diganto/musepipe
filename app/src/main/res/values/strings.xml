@@ -30,4 +30,18 @@
 <string name="web_wide">Wide</string><string name="web_mobile">Mobile</string>
 <string name="web_diag">Diagnostics</string>
 <string name="login_hint">Log in with email and code. Open your chat, then tap Select this chat. Session is saved on this phone.</string>
+<string name="cli_title">CLI connector</string>
+<string name="cli_hint">Pair the Rem CLI with this code. Commands are encrypted; sensitive apps stay blocked.</string>
+<string name="cli_online">CLI host online</string>
+<string name="cli_connecting">CLI host connecting…</string>
+<string name="cli_error">CLI host reconnecting…</string>
+<string name="cli_off">CLI host off</string>
+<string name="cli_enable">Enable CLI host</string>
+<string name="cli_kill">Kill switch (pause CLI control)</string>
+<string name="cli_copy">Copy pairing code</string>
+<string name="cli_revoke">Revoke / new code</string>
+<string name="cli_battery">Allow background running</string>
+<string name="api_key_hint">Gemini API key (empty = Muse bridge)</string>
+<string name="cli_notif_title">MusePipe CLI host running</string>
+<string name="cli_notif_text">Paired CLI can control this phone; pause anytime in the app</string>
 </resources>

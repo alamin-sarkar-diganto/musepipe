@@ -7,6 +7,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -41,6 +42,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -64,6 +67,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,15 +77,22 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.json.JSONException
 import org.json.JSONObject
 
 sealed interface UiState {
@@ -94,6 +105,42 @@ sealed interface UiState {
 }
 
 class PipeViewModel : ViewModel() {
+    @Volatile var paused = false
+    private var job: Job? = null
+
+    fun runApi(command: String, key: String, model: String, guard: LoopGuard,
+               onPending: (PipeAction) -> Unit) {
+        job?.cancel(); guard.reset(); loading()
+        job = viewModelScope.launch {
+            val history = mutableListOf<String>()
+            try {
+                repeat(ApiBrain.MAX_ROUNDS) {
+                    if (paused) return@launch add("Paused: stopped")
+                    val svc = PipeAccessibilityService.instance ?: return@launch denied()
+                    if (svc.isBlocked()) return@launch add("Blocked: sensitive app, nothing sent")
+                    val prompt = ApiBrain.prompt(command, svc.readScreen(), history)
+                    val reply = withContext(Dispatchers.IO) { ApiBrain.ask(key, model, prompt) }
+                    val plan = ActionProtocol.parsePlan(reply)
+                    if (plan.isEmpty()) return@launch add("No action in reply")
+                    for (action in plan) {
+                        if (paused) return@launch add("Paused: stopped")
+                        if (action == PipeAction.Done) return@launch add("Done")
+                        if (!guard.allow(action)) return@launch add("Loop guard stopped plan")
+                        if (SafetyGuard.needsConfirm(action)) {
+                            onPending(action); return@launch add("Confirm needed: $action")
+                        }
+                        if (action is PipeAction.Wait) delay(action.ms)
+                        val res = svc.execute(action)
+                        add("$action -> $res"); history.add("$action -> ${res.take(80)}")
+                        if (res.startsWith("Blocked")) return@launch
+                        delay(700)
+                    }
+                }
+                add("Stopped after ${ApiBrain.MAX_ROUNDS} rounds")
+            } catch (e: IOException) { add("Error: ${e.message}")
+            } catch (e: JSONException) { add("Error: bad API reply") }
+        }
+    }
     private val _s = MutableStateFlow<UiState>(UiState.Empty)
     val state = _s.asStateFlow()
     private val log = mutableListOf<String>()
@@ -214,6 +261,7 @@ class MainActivity : ComponentActivity() {
             getSharedPreferences("crash", MODE_PRIVATE).edit()
                 .putString("last", e.stackTraceToString()).apply()
         }
+        CliHost.init(this); PipeKeepAlive.init(this); PipeKeepAlive.ensure()
         setContent { MusePipeTheme { AppScreen() } }
     }
     override fun onPause() {
@@ -239,7 +287,7 @@ fun AppScreen(vm: PipeViewModel = viewModel()) {
     var pageUrl by remember { mutableStateOf(prefs.getString("chat_url", "") ?: "") }
     var wide by remember { mutableStateOf(prefs.getBoolean("wide", false)) }
     var popupTick by remember { mutableStateOf(0) }
-    var paused by remember { mutableStateOf(false) }; var pending by remember { mutableStateOf<PipeAction?>(null) }
+    var paused by remember { mutableStateOf(vm.paused) }; var pending by remember { mutableStateOf<PipeAction?>(null) }
     val guard = remember { LoopGuard() }
 
     val fileLauncher = rememberFileLauncher()
@@ -313,14 +361,14 @@ fun AppScreen(vm: PipeViewModel = viewModel()) {
             )
         } else {
             Column(
-                Modifier.padding(pad).padding(Spacing.Lg).fillMaxSize(),
+                Modifier.padding(pad).padding(Spacing.Lg).fillMaxSize().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(Spacing.Md)
             ) {
                 HeaderCard(session = session, savedChat = pageUrl)
                 CommandCard(
                     command = command, onCommand = { command = it },
                     loading = state is UiState.Loading, paused = paused,
-                    onPaused = { paused = it; vm.add(if (it) "Paused" else "Resumed") },
+                    onPaused = { paused = it; vm.paused = it; CliHost.setPaused(ctx, it); vm.add(if (it) "Paused" else "Resumed") },
                     onLogin = { showWeb = true },
                     onAccessibility = {
                         ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -337,7 +385,12 @@ fun AppScreen(vm: PipeViewModel = viewModel()) {
                             svc.execute(if (home) PipeAction.Home else PipeAction.Back))
                     },
                     onSend = {
-                        if (!isOnline(ctx)) { vm.offline() } else {
+                        val key = prefs.getString("api_key", "").orEmpty()
+                        if (!isOnline(ctx)) { vm.offline() } else if (key.isNotEmpty()) {
+                            vm.runApi(command, key,
+                                prefs.getString("api_model", ApiBrain.DEFAULT_MODEL) ?: ApiBrain.DEFAULT_MODEL,
+                                guard) { pending = it }
+                        } else {
                         val svc = PipeAccessibilityService.instance
                         if (svc == null) { vm.denied() } else {
                         guard.reset(); vm.loading()
@@ -360,6 +413,8 @@ fun AppScreen(vm: PipeViewModel = viewModel()) {
                     } }
                     }
                 )
+                CliCard(vm)
+                ApiCard(prefs)
                 LogCard(
                     state = state,
                     onCopy = {
@@ -420,6 +475,7 @@ fun BridgePoll(
     onSession: (SessionState) -> Unit, onPending: (PipeAction) -> Unit
 ) {
     var lastAction by remember { mutableStateOf("") }
+    val isPaused by rememberUpdatedState(paused)
     val scope = rememberCoroutineScope()
     // Session probe + reply poll while the bridge is open.
     LaunchedEffect(showWeb) {
@@ -444,9 +500,10 @@ fun BridgePoll(
                     lastAction = raw
                     val svc = PipeAccessibilityService.instance
                     scope.launch {
-                        if (paused) vm.add("Paused: plan not executed")
+                        if (isPaused) vm.add("Paused: plan not executed")
                         else if (svc != null) {
                             for (action in plan) {
+                                if (isPaused) break
                                 if (!guard.allow(action)) { vm.add("Loop guard stopped plan"); break }
                                 if (SafetyGuard.needsConfirm(action)) {
                                     onPending(action); vm.add("Confirm needed: $action"); break
@@ -681,3 +738,98 @@ fun LoginOverlay(
 @Preview(showBackground = true)
 @Composable
 fun PreviewApp() { MusePipeTheme { HeaderCard(SessionState.Unknown, "") } }
+
+@Composable
+fun CliCard(vm: PipeViewModel) {
+    val ctx = LocalContext.current
+    var enabled by remember { mutableStateOf(CliHost.enabled(ctx)) }
+    var killSwitch by remember { mutableStateOf(CliHost.paused(ctx)) }
+    var codeTick by remember { mutableStateOf(0) }
+    val code = remember(codeTick) { CliHost.pairingCode(ctx) }
+    Card(
+        shape = RoundedCornerShape(Spacing.Radius),
+        colors = CardDefaults.cardColors(containerColor = Tokens.Surface),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(Spacing.Lg),
+            verticalArrangement = Arrangement.spacedBy(Spacing.Sm)
+        ) {
+            Text(stringResource(R.string.cli_title), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.cli_hint), color = Tokens.Muted,
+                style = MaterialTheme.typography.bodyMedium)
+            Text(
+                when (CliHost.status) {
+                    CliHost.Status.ONLINE -> stringResource(R.string.cli_online)
+                    CliHost.Status.CONNECTING -> stringResource(R.string.cli_connecting)
+                    CliHost.Status.ERROR -> stringResource(R.string.cli_error)
+                    CliHost.Status.OFF -> stringResource(R.string.cli_off)
+                },
+                color = if (CliHost.status == CliHost.Status.ONLINE) Tokens.Accent else Tokens.Muted,
+                style = MaterialTheme.typography.labelLarge
+            )
+            if (CliHost.lastEvent.isNotEmpty()) {
+                Text(CliHost.lastEvent, color = Tokens.Muted,
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.cli_enable), modifier = Modifier.weight(1f))
+                Switch(checked = enabled, onCheckedChange = {
+                    enabled = it; CliHost.setEnabled(ctx, it)
+                    vm.add(if (it) "CLI host enabled" else "CLI host disabled")
+                })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.cli_kill), modifier = Modifier.weight(1f))
+                Switch(checked = killSwitch, onCheckedChange = {
+                    killSwitch = it; CliHost.setPaused(ctx, it)
+                    vm.add(if (it) "CLI kill switch on" else "CLI kill switch off")
+                })
+            }
+            Text(code, style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.Sm)) {
+                OutlinedButton(
+                    onClick = {
+                        val clip = ctx.getSystemService(ClipboardManager::class.java)
+                        clip.setPrimaryClip(ClipData(
+                            ClipDescription("musepipe-pairing", arrayOf(ClipDescription.MIMETYPE_TEXT_PLAIN)),
+                            ClipData.Item(code)))
+                        vm.add("Pairing code copied. Keep it secret.")
+                    },
+                    modifier = Modifier.weight(1f).height(Spacing.Touch)
+                ) { Text(stringResource(R.string.cli_copy)) }
+                OutlinedButton(
+                    onClick = {
+                        CliHost.regenerate(ctx); codeTick++
+                        vm.add("Pairing regenerated. Old code revoked.")
+                    },
+                    modifier = Modifier.weight(1f).height(Spacing.Touch)
+                ) { Text(stringResource(R.string.cli_revoke)) }
+            }
+            if (!PipeKeepAlive.batteryExempt(ctx)) {
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                                .setData(Uri.parse("package:" + ctx.packageName)))
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(Spacing.Touch)
+                ) { Text(stringResource(R.string.cli_battery)) }
+            }
+        }
+    }
+}
+
+@Composable
+fun ApiCard(prefs: SharedPreferences) {
+    var key by remember { mutableStateOf(prefs.getString("api_key", "").orEmpty()) }
+    OutlinedTextField(
+        key,
+        { key = it; prefs.edit().putString("api_key", it.trim()).apply() },
+        label = { Text(stringResource(R.string.api_key_hint)) },
+        visualTransformation = PasswordVisualTransformation(),
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+    )
+}

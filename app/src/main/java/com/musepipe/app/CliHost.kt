@@ -1,0 +1,322 @@
+package com.musepipe.app
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * CLI connector host (v0.5.0). The phone is the host of record: pairing
+ * room+key live only on this phone and in the user's CLI config. The public
+ * EMQX broker is untrusted transport and only sees AES-256-GCM ciphertext.
+ * No Muse login WebView is needed on this path. Commands run through the
+ * existing accessibility engine; sensitive apps stay blocked and risky
+ * actions are refused (they need in-app confirmation, never auto-run).
+ */
+object CliHost {
+    enum class Status { OFF, CONNECTING, ONLINE, ERROR }
+
+    var status by mutableStateOf(Status.OFF); private set
+    var lastEvent by mutableStateOf(""); private set
+
+    private var appContext: Context? = null
+    private var client: PipeMqtt? = null
+    @Volatile private var generation = 0
+
+    private fun prefs(c: Context) = c.getSharedPreferences("musepipe", Context.MODE_PRIVATE)
+
+    fun init(context: Context) {
+        appContext = context.applicationContext
+        if (enabled(context)) start()
+    }
+
+    fun enabled(c: Context): Boolean = prefs(c).getBoolean("cli_enabled", false)
+    fun paused(c: Context): Boolean = prefs(c).getBoolean("cli_paused", false)
+
+    /** Pairing code shown in-app only: mp1.<room>.<key>. Never logged. */
+    fun pairingCode(c: Context): String {
+        ensurePairing(c)
+        val p = prefs(c)
+        return "mp1.${p.getString("cli_room", "")}.${p.getString("cli_key", "")}"
+    }
+
+    private fun ensurePairing(c: Context) {
+        val p = prefs(c)
+        if (p.getString("cli_room", "").isNullOrEmpty() || p.getString("cli_key", "").isNullOrEmpty()) {
+            p.edit()
+                .putString("cli_room", PipeCrypto.newRoom())
+                .putString("cli_key", PipeCrypto.b64url(PipeCrypto.newKey()))
+                .apply()
+        }
+    }
+
+    fun setEnabled(c: Context, on: Boolean) {
+        prefs(c).edit().putBoolean("cli_enabled", on).apply()
+        if (on) { ensurePairing(c); start(); PipeKeepAlive.ensure() } else stop()
+    }
+
+    fun setPaused(c: Context, pause: Boolean) {
+        prefs(c).edit().putBoolean("cli_paused", pause).apply()
+        lastEvent = if (pause) "CLI control paused (kill switch)" else "CLI control resumed"
+    }
+
+    /** Revoke: new room+key, old pairing code dies immediately. */
+    fun regenerate(c: Context) {
+        val p = prefs(c)
+        p.edit()
+            .putString("cli_room", PipeCrypto.newRoom())
+            .putString("cli_key", PipeCrypto.b64url(PipeCrypto.newKey()))
+            .apply()
+        lastEvent = "Pairing regenerated; old code revoked"
+        if (enabled(c)) start()
+    }
+
+    fun start() {
+        val c = appContext ?: return
+        if (!enabled(c)) return
+        ensurePairing(c)
+        val gen = ++generation
+        runCatching { client?.close() }
+        status = Status.CONNECTING
+        Thread({ connectLoop(c, gen) }, "musepipe-cli-host").apply { isDaemon = true }.start()
+    }
+
+    fun stop() {
+        generation++
+        runCatching { client?.close() }
+        client = null
+        status = Status.OFF
+    }
+
+    private fun connectLoop(c: Context, gen: Int) {
+        var backoffMs = 2_000L
+        while (gen == generation && enabled(c)) {
+            val room = prefs(c).getString("cli_room", "") ?: return
+            val key = PipeCrypto.unb64url(prefs(c).getString("cli_key", "") ?: "") ?: return
+            val mqtt = PipeMqtt(BROKER_HOST, BROKER_PORT, "musepipe-phone-${PipeCrypto.hex(4)}",
+                onMessage = { _, payload -> handle(c, room, key, payload) },
+                onClosed = { if (gen == generation && enabled(c)) status = Status.ERROR })
+            client = mqtt
+            try {
+                mqtt.connect("musepipe/v1/$room/cmd")
+                if (gen != generation) { mqtt.close(); return }
+                status = Status.ONLINE
+                backoffMs = 2_000L
+                lastEvent = "CLI host online"
+                while (gen == generation && enabled(c) && mqtt.connected) Thread.sleep(2_000)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: Exception) {
+                if (gen == generation && enabled(c)) status = Status.ERROR
+            }
+            runCatching { mqtt.close() }
+            if (gen == generation && enabled(c)) {
+                Thread.sleep(backoffMs)
+                backoffMs = (backoffMs * 2).coerceAtMost(60_000L)
+            }
+        }
+    }
+
+    private fun handle(c: Context, room: String, key: ByteArray, payload: String) {
+        val plain = PipeCrypto.open(key, payload) ?: return // wrong key: silent drop
+        val req = runCatching { JSONObject(plain) }.getOrNull() ?: return
+        val id = req.optString("id")
+        val res = JSONObject().put("id", id)
+        try {
+            when (req.optString("cmd")) {
+                "ping", "status" -> {
+                    val svc = PipeAccessibilityService.instance
+                    res.put("ok", true).put("result", "pong")
+                        .put("accessibility", svc != null)
+                        .put("paused", paused(c))
+                        .put("package", svc?.currentPackage() ?: "")
+                        .put("version", "0.5.0")
+                }
+                "read" -> {
+                    val svc = requireService(c, res) ?: return publish(room, key, res)
+                    res.put("ok", true).put("result", "screen")
+                        .put("package", svc.currentPackage())
+                        .put("screen", svc.readScreen())
+                }
+                "action" -> {
+                    val svc = requireService(c, res) ?: return publish(room, key, res)
+                    val action = ActionProtocol.parse(req.optJSONObject("action")?.toString() ?: "")
+                    if (action == null) res.put("ok", false).put("result", "bad action")
+                    else if (SafetyGuard.needsConfirm(action))
+                        res.put("ok", false).put("result", "Refused: risky action needs in-app confirmation")
+                    else {
+                        res.put("ok", true).put("result", svc.execute(action))
+                        if (action is PipeAction.Wait) Thread.sleep(action.ms)
+                        res.put("package", svc.currentPackage())
+                            .put("screen", svc.readScreen())
+                    }
+                }
+                "plan" -> {
+                    val svc = requireService(c, res) ?: return publish(room, key, res)
+                    val actions = ActionProtocol.parsePlan(req.optJSONArray("actions")?.toString() ?: "")
+                    val results = JSONArray()
+                    var ok = actions.isNotEmpty()
+                    for (action in actions) {
+                        if (SafetyGuard.needsConfirm(action)) {
+                            results.put("Refused: risky action needs in-app confirmation"); ok = false; break
+                        }
+                        results.put(svc.execute(action))
+                        if (action is PipeAction.Wait) Thread.sleep(action.ms)
+                        Thread.sleep(350)
+                    }
+                    res.put("ok", ok).put("result", "plan ${actions.size} steps")
+                        .put("results", results)
+                        .put("package", svc.currentPackage())
+                        .put("screen", svc.readScreen())
+                }
+                else -> res.put("ok", false).put("result", "unknown cmd")
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: Exception) {
+            res.put("ok", false).put("result", "Error: ${e.message}")
+        }
+        lastEvent = "CLI ${req.optString("cmd")} -> ${res.optString("result").take(60)}"
+        publish(room, key, res)
+    }
+
+    private fun requireService(c: Context, res: JSONObject): PipeAccessibilityService? {
+        if (paused(c)) {
+            res.put("ok", false).put("result", "Paused: kill switch is on in MusePipe")
+            return null
+        }
+        val svc = PipeAccessibilityService.instance
+        if (svc == null) res.put("ok", false).put("result", "Accessibility is off on the phone")
+        return svc
+    }
+
+    private fun publish(room: String, key: ByteArray, res: JSONObject) {
+        client?.publish("musepipe/v1/$room/res", PipeCrypto.seal(key, res.toString()))
+    }
+
+    private const val BROKER_HOST = "broker.emqx.io"
+    private const val BROKER_PORT = 8883
+}
+
+object PipeKeepAlive {
+    private var appContext: Context? = null
+    var running by mutableStateOf(false); internal set
+
+    fun init(context: Context) { appContext = context.applicationContext }
+
+    fun ensure() {
+        val c = appContext ?: return
+        if (!CliHost.enabled(c)) return
+        runCatching {
+            val intent = Intent(c, PipeHostService::class.java)
+            if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(intent) else c.startService(intent)
+        }
+    }
+
+    fun batteryExempt(context: Context): Boolean =
+        context.getSystemService(PowerManager::class.java)
+            ?.isIgnoringBatteryOptimizations(context.packageName) ?: false
+}
+
+/** Foreground keep-alive while the CLI host is enabled. OEM/force-stop can still stop it. */
+class PipeHostService : Service() {
+    private var wakeLock: PowerManager.WakeLock? = null
+    @Volatile private var watching = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        CliHost.init(this)
+        PipeKeepAlive.init(this)
+        PipeKeepAlive.running = true
+        startForegroundWithNotification()
+        acquireWakeLock()
+        watchLoop()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForegroundWithNotification()
+        acquireWakeLock()
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        watching = false
+        PipeKeepAlive.running = false
+        runCatching { wakeLock?.release() }
+        wakeLock = null
+        super.onDestroy()
+    }
+
+    private fun startForegroundWithNotification() {
+        val manager = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26) {
+            manager?.createNotificationChannel(
+                NotificationChannel(CHANNEL, "CLI hosting", NotificationManager.IMPORTANCE_LOW)
+                    .apply { description = "Keeps MusePipe CLI host reachable" },
+            )
+        }
+        val open = packageManager.getLaunchIntentForPackage(packageName)
+        val tap = open?.let {
+            PendingIntent.getActivity(this, 1, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        }
+        @Suppress("DEPRECATION")
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL)
+            else Notification.Builder(this)
+        val notification = builder
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle(getString(R.string.cli_notif_title))
+            .setContentText(getString(R.string.cli_notif_text))
+            .setContentIntent(tap)
+            .setOngoing(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .build()
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        val pm = getSystemService(PowerManager::class.java) ?: return
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "musepipe:cli").apply {
+            setReferenceCounted(false)
+            acquire(30 * 60 * 1000L)
+        }
+    }
+
+    private fun watchLoop() {
+        if (watching) return
+        watching = true
+        Thread({
+            while (watching) {
+                Thread.sleep(20_000)
+                if (!CliHost.enabled(this)) {
+                    CliHost.stop()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                    break
+                }
+                acquireWakeLock()
+            }
+        }, "musepipe-host-watch").apply { isDaemon = true }.start()
+    }
+
+    companion object {
+        private const val CHANNEL = "cli_hosting"
+        private const val NOTIFICATION_ID = 4201
+    }
+}
