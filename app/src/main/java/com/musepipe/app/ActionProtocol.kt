@@ -22,6 +22,8 @@ sealed interface PipeAction {
     data object PressEnter : PipeAction
     data class OpenUrl(val url: String) : PipeAction
     data class TapDesc(val text: String) : PipeAction
+    data class TapExact(val text: String) : PipeAction
+    data class React(val text: String, val emoji: String) : PipeAction
 }
 
 object ActionProtocol {
@@ -33,7 +35,7 @@ object ActionProtocol {
             "or a plan array of up to $MAX_PLAN_STEPS actions " +
             "[{\"action\":\"open\",\"package\":\"com.android.settings\"},{\"action\":\"tap\",\"text\":\"Display\"}]. " +
             "Actions: tap text, tap_at x y (0-1000), swipe x1 y1 x2 y2, type text, " +
-            "open package, long_press text, scroll_down, scroll_up, wait ms (max 5000), wait_for text ms, find text, clear_text, press_enter, open_url url, tap_desc text, recents, notifications, read, back, home, done. No other text."
+            "open package, long_press text, scroll_down, scroll_up, wait ms (max 5000), wait_for text ms, find text, clear_text, press_enter, open_url url, tap_desc text, tap_exact text, react text emoji, recents, notifications, read, back, home, done. No other text."
 
     fun parse(raw: String): PipeAction? = parseObject(raw)
 
@@ -76,6 +78,8 @@ object ActionProtocol {
             "press_enter" -> PipeAction.PressEnter
             "open_url" -> str("url")?.let { PipeAction.OpenUrl(it) }
             "tap_desc" -> str("text")?.let { PipeAction.TapDesc(it) }
+            "tap_exact" -> str("text")?.let { PipeAction.TapExact(it) }
+            "react" -> str("text")?.let { t -> str("emoji")?.let { e -> PipeAction.React(t, e) } }
             else -> null
         }
     }

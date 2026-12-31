@@ -166,6 +166,25 @@ object CliHost {
                         res.put("ok", true).put("result", "apps ${arr.length()}").put("apps", arr)
                     }
                 }
+                "map" -> {
+                    val svc = requireService(c, res) ?: return publish(room, key, res)
+                    val (w, h) = svc.screenSize()
+                    val arr = JSONArray()
+                    svc.screenMap().forEach { e ->
+                        arr.put(JSONObject()
+                            .put("label", e.label).put("desc", e.desc)
+                            .put("left", e.left).put("top", e.top).put("right", e.right).put("bottom", e.bottom)
+                            .put("width", e.width).put("height", e.height)
+                            .put("cx", e.cx).put("cy", e.cy)
+                            .put("relX", e.relX(w)).put("relY", e.relY(h))
+                            .put("clickable", e.clickable).put("longClickable", e.longClickable)
+                            .put("editable", e.editable).put("class", e.className))
+                    }
+                    res.put("ok", true).put("result", "map ${arr.length()} elements")
+                        .put("package", svc.currentPackage())
+                        .put("screenWidth", w).put("screenHeight", h)
+                        .put("elements", arr)
+                }
                 "read" -> {
                     val svc = requireService(c, res) ?: return publish(room, key, res)
                     res.put("ok", true).put("result", "screen")

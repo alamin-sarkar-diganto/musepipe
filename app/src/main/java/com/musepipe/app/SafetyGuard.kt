@@ -17,6 +17,7 @@ object SafetyGuard {
     fun needsConfirm(action: PipeAction): Boolean = when (action) {
         is PipeAction.Tap -> riskyTapWords.any { action.text.contains(it, ignoreCase = true) }
         is PipeAction.TapDesc -> riskyTapWords.any { action.text.contains(it, ignoreCase = true) }
+        is PipeAction.TapExact -> riskyTapWords.any { action.text.contains(it, ignoreCase = true) }
         is PipeAction.Open -> isBlockedPackage(action.pkg)
         else -> false
     }

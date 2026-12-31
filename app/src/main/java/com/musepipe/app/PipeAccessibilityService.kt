@@ -34,18 +34,15 @@ PipeAction.Recents->performGlobalAction(GLOBAL_ACTION_RECENTS).toString()
 PipeAction.Notifications->performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS).toString()
 is PipeAction.Find->findText(a.text);is PipeAction.WaitFor->waitFor(a.text,a.ms)
 PipeAction.ClearText->clearText();PipeAction.PressEnter->pressEnter()
-is PipeAction.OpenUrl->openUrl(a.url);is PipeAction.TapDesc->tapDesc(a.text)}}catch(e:RuntimeException){"Error: ${e.message}"}}
+is PipeAction.OpenUrl->openUrl(a.url);is PipeAction.TapDesc->tapDesc(a.text)
+is PipeAction.TapExact->tapExact(a.text);is PipeAction.React->react(a.text,a.emoji)}}catch(e:RuntimeException){"Error: ${e.message}"}}
 private fun find(text:String):AccessibilityNodeInfo?{fun walk(n:AccessibilityNodeInfo?):AccessibilityNodeInfo?{if(n==null)return null
 if(n.text?.toString()?.contains(text,true)==true||n.contentDescription?.toString()?.contains(text,true)==true)return n
 for(i in 0 until n.childCount){val r=walk(n.getChild(i));if(r!=null)return r};return null};return walk(rootInActiveWindow)}
-private fun tapText(text:String):String{val n=find(text)?:return "Not found: $text";var cur:AccessibilityNodeInfo?=n
-while(cur!=null){if(cur.isClickable&&cur.performAction(AccessibilityNodeInfo.ACTION_CLICK))return "Tapped $text";cur=cur.parent}
-val r=Rect();n.getBoundsInScreen(r);val dm=resources.displayMetrics
-return gesture(r.centerX()*1000f/dm.widthPixels,r.centerY()*1000f/dm.heightPixels,r.centerX()*1000f/dm.widthPixels,r.centerY()*1000f/dm.heightPixels,80)}
-private fun longPressText(text:String):String{val n=find(text)?:return "Not found: $text";var cur:AccessibilityNodeInfo?=n
-while(cur!=null){if(cur.isLongClickable&&cur.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK))return "Long-pressed $text";cur=cur.parent}
-val r=Rect();n.getBoundsInScreen(r);val dm=resources.displayMetrics
-return gesture(r.centerX()*1000f/dm.widthPixels,r.centerY()*1000f/dm.heightPixels,r.centerX()*1000f/dm.widthPixels,r.centerY()*1000f/dm.heightPixels,650)}
+private fun tapText(text:String):String{val r=tapExact(text)
+return if(r.startsWith("Tapped exact"))"Tapped $text "+r.substringAfter("Tapped exact $text ") else r}
+private fun longPressText(text:String):String{val r=longPressExact(text)
+return if(r.startsWith("Long-pressed exact"))"Long-pressed $text "+r.substringAfter("Long-pressed exact $text ") else r}
 private fun gesture(x1:Float,y1:Float,x2:Float,y2:Float,dur:Long):String{val dm=resources.displayMetrics
 val p=Path();p.moveTo(x1/1000f*dm.widthPixels,y1/1000f*dm.heightPixels);p.lineTo(x2/1000f*dm.widthPixels,y2/1000f*dm.heightPixels)
 val g=GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p,0,dur)).build()
@@ -94,14 +91,52 @@ val r=Rect();n.getBoundsInScreen(r);return "Found: $text @${r.centerX()},${r.cen
 private fun waitFor(text:String,ms:Long):String{val end=System.currentTimeMillis()+ms
 while(System.currentTimeMillis()<end){if(find(text)!=null)return "Found: $text";Thread.sleep(400)}
 return if(find(text)!=null)"Found: $text" else "Timeout: '$text' not found in ${ms}ms"}
-private fun tapDesc(text:String):String{val n=allNodes().firstOrNull{it.contentDescription?.toString()?.contains(text,true)==true}
-?:return "Not found: desc $text";var cur:AccessibilityNodeInfo?=n
-while(cur!=null){if(cur.isClickable&&cur.performAction(AccessibilityNodeInfo.ACTION_CLICK))return "Tapped desc $text";cur=cur.parent}
-val r=Rect();n.getBoundsInScreen(r);val dm=resources.displayMetrics
-return gesture(r.centerX()*1000f/dm.widthPixels,r.centerY()*1000f/dm.heightPixels,r.centerX()*1000f/dm.widthPixels,r.centerY()*1000f/dm.heightPixels,80)}
+private fun tapDesc(text:String):String{val r=tapExact(text)
+return if(r.startsWith("Tapped exact"))"Tapped desc $text "+r.substringAfter("Tapped exact $text ") else "Not found: desc $text"}
 private fun openUrl(url:String):String{if(!url.startsWith("https://"))return "Error: only https urls"
 val i=Intent(Intent.ACTION_VIEW,Uri.parse(url));i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 return runCatching{startActivity(i);"Opened url"}.getOrElse{"Error: ${it.message}"}}
+/** Tap exact mapped center (gesture, not ACTION_CLICK). Reports duplicates. */
+fun tapExact(label:String):String{val (w,h)=screenSize()
+val cands=ScreenMap.candidates(screenMap(),label,w,h)
+if(cands.isEmpty())return "Not found: $label"
+val e=cands.first();val before=readScreen()
+val g=gesturePx(e.cx,e.cy,80);if(g!="Gesture sent")return "Gesture failed: tap-exact $label"
+Thread.sleep(600);val changed=readScreen()!=before
+val dup=if(cands.size>1)" duplicates="+cands.joinToString(";"){"${it.label.ifEmpty{it.desc}}@${it.cx},${it.cy}"} else ""
+return "Tapped exact $label @${e.cx},${e.cy} (${e.width}x${e.height}px) changed=$changed$dup"}
+fun longPressExact(label:String):String{val (w,h)=screenSize()
+val e=ScreenMap.pick(screenMap(),label,w,h)?:return "Not found: $label"
+val g=gesturePx(e.cx,e.cy,650)
+return if(g=="Gesture sent")"Long-pressed exact $label @${e.cx},${e.cy}" else "Gesture failed: long-press $label"}
+/** React: long-press message exact center, wait panel, tap emoji exact center, verify. */
+fun react(message:String,emoji:String):String{
+val lp=longPressExact(message);if(!lp.startsWith("Long-pressed exact"))return lp
+val (w,h)=screenSize();val end=System.currentTimeMillis()+6000
+var e:MapElement?=null
+while(System.currentTimeMillis()<end){e=ScreenMap.pick(screenMap(),emoji,w,h);if(e!=null)break;Thread.sleep(400)}
+if(e==null)return "React failed: panel/emoji '$emoji' not found after long-press ($lp)"
+val g=gesturePx(e.cx,e.cy,80);if(g!="Gesture sent")return "Gesture failed: react emoji tap"
+Thread.sleep(900);val screen=readScreen()
+val panelGone=!screen.contains("Panel contains a list of reactions")
+val reactionShown=screen.contains("reaction")&&screen.contains(emoji)
+return if(panelGone||reactionShown)"Reacted $emoji to '$message' @${e.cx},${e.cy} panelGone=$panelGone reactionShown=$reactionShown"
+else "React failed: emoji tapped @${e.cx},${e.cy} but panel still open, reaction not verified"}
+fun screenSize():Pair<Int,Int>{val dm=resources.displayMetrics;return dm.widthPixels to dm.heightPixels}
+/** Full screen map: visible elements, exact px bounds, center by equation. */
+fun screenMap():List<MapElement>{if(isBlocked())return emptyList()
+val (w,h)=screenSize();val out=mutableListOf<MapElement>()
+for(n in allNodes()){val t=n.text?.toString()?.trim().orEmpty()
+val cd=n.contentDescription?.toString()?.trim().orEmpty()
+if(t.isEmpty()&&cd.isEmpty()&&!n.isClickable&&!n.isLongClickable&&!n.isEditable)continue
+val r=Rect();n.getBoundsInScreen(r)
+val e=MapElement(t,cd,r.left,r.top,r.right,r.bottom,n.isClickable,n.isLongClickable,n.isEditable,n.className?.toString().orEmpty())
+if(e.visibleOn(w,h))out.add(e)}
+return out}
+private fun gesturePx(x:Int,y:Int,dur:Long):String{
+val p=Path();p.moveTo(x.toFloat(),y.toFloat());p.lineTo(x.toFloat(),y.toFloat())
+val g=GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p,0,dur)).build()
+return if(dispatchGesture(g,null,null))"Gesture sent" else "Gesture failed"}
 private fun findFocused(): AccessibilityNodeInfo? = findEditable()?.takeIf{it.isFocused}
 fun launchableApps():List<Pair<String,String>>{
 val intent=Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
