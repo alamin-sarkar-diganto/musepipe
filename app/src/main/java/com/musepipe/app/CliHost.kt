@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.app.KeyguardManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
@@ -139,10 +140,22 @@ object CliHost {
                 "ping", "status" -> {
                     val svc = PipeAccessibilityService.instance
                     res.put("ok", true).put("result", "pong")
+                        .put("screenOn", screenOn(c)).put("locked", locked(c)).put("secureLock", secureLock(c))
                         .put("accessibility", svc != null)
                         .put("paused", paused(c))
                         .put("package", svc?.currentPackage() ?: "")
                         .put("version", runCatching { c.packageManager.getPackageInfo(c.packageName, 0).versionName }.getOrNull() ?: "unknown")
+                }
+                "wake" -> {
+                    val stage = wake(c)
+                    res.put("ok", screenOn(c)).put("result", stage)
+                        .put("screenOn", screenOn(c)).put("locked", locked(c)).put("secureLock", secureLock(c))
+                }
+                "sleep" -> {
+                    val svc = PipeAccessibilityService.instance
+                    val ok = svc != null && android.os.Build.VERSION.SDK_INT >= 28 &&
+                        svc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
+                    res.put("ok", ok).put("result", if (ok) "locked" else "sleep failed: accessibility/API28+ needed")
                 }
                 "read" -> {
                     val svc = requireService(c, res) ?: return publish(room, key, res)
@@ -193,7 +206,39 @@ object CliHost {
         publish(room, key, res)
     }
 
+    fun screenOn(c: Context): Boolean =
+        c.getSystemService(PowerManager::class.java)?.isInteractive == true
+    fun locked(c: Context): Boolean =
+        c.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+    fun secureLock(c: Context): Boolean =
+        c.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+
+    /** Wake screen; returns honest stage. Secure PIN/fingerprint cannot be bypassed. */
+    fun wake(c: Context): String {
+        if (screenOn(c) && !locked(c)) return "awake"
+        runCatching {
+            c.startActivity(Intent(c, WakeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        val end = System.currentTimeMillis() + 4_000
+        while (System.currentTimeMillis() < end && !screenOn(c)) Thread.sleep(200)
+        Thread.sleep(600)
+        return when {
+            !screenOn(c) -> "screen still off: wake blocked (battery/background restriction?)"
+            locked(c) && secureLock(c) -> "screen on but secure lock (PIN/fingerprint) blocks automation"
+            locked(c) -> "screen on, keyguard dismiss requested"
+            else -> "awake"
+        }
+    }
+
     private fun requireService(c: Context, res: JSONObject): PipeAccessibilityService? {
+        if (!screenOn(c) || locked(c)) {
+            val stage = wake(c)
+            res.put("wakeStage", stage).put("screenOn", screenOn(c)).put("locked", locked(c))
+            if (!screenOn(c) || (locked(c) && secureLock(c))) {
+                res.put("ok", false).put("result", "Blocked stage: $stage")
+                return null
+            }
+        }
         if (paused(c)) {
             res.put("ok", false).put("result", "Paused: kill switch is on in MusePipe")
             return null
