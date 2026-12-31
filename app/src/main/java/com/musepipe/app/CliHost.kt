@@ -198,7 +198,7 @@ object CliHost {
                         }
                         results.put(svc.execute(action))
                         if (action is PipeAction.Wait) Thread.sleep(action.ms)
-                        Thread.sleep(350)
+                        Thread.sleep(150)
                     }
                     res.put("ok", ok).put("result", "plan ${actions.size} steps")
                         .put("results", results)
