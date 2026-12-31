@@ -103,5 +103,16 @@ private fun openUrl(url:String):String{if(!url.startsWith("https://"))return "Er
 val i=Intent(Intent.ACTION_VIEW,Uri.parse(url));i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 return runCatching{startActivity(i);"Opened url"}.getOrElse{"Error: ${it.message}"}}
 private fun findFocused(): AccessibilityNodeInfo? = findEditable()?.takeIf{it.isFocused}
-private fun openApp(pkg:String):String{val i=packageManager.getLaunchIntentForPackage(pkg)?:return "App not found: $pkg"
+fun launchableApps():List<Pair<String,String>>{
+val intent=Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+return packageManager.queryIntentActivities(intent,0)
+.map{it.loadLabel(packageManager).toString() to it.activityInfo.packageName}
+.distinctBy{it.second}.sortedBy{it.first.lowercase()}}
+private fun openApp(name:String):String{
+var pkg=name;var i=packageManager.getLaunchIntentForPackage(pkg)
+if(i==null){val apps=launchableApps()
+val match=apps.firstOrNull{it.first.equals(name,true)}?:apps.firstOrNull{it.first.contains(name,true)}
+?:apps.firstOrNull{name.contains(it.first,true)}
+if(match!=null){pkg=match.second;i=packageManager.getLaunchIntentForPackage(pkg)}}
+if(i==null)return "App not found: $name (try apps command for exact package)"
 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);startActivity(i);return "Opened $pkg"}}

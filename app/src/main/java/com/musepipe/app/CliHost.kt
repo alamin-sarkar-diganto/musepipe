@@ -157,6 +157,15 @@ object CliHost {
                         svc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
                     res.put("ok", ok).put("result", if (ok) "locked" else "sleep failed: accessibility/API28+ needed")
                 }
+                "apps" -> {
+                    val svc = PipeAccessibilityService.instance
+                    if (svc == null) res.put("ok", false).put("result", "Accessibility is off on the phone")
+                    else {
+                        val arr = JSONArray()
+                        svc.launchableApps().forEach { arr.put(JSONObject().put("label", it.first).put("package", it.second)) }
+                        res.put("ok", true).put("result", "apps ${arr.length()}").put("apps", arr)
+                    }
+                }
                 "read" -> {
                     val svc = requireService(c, res) ?: return publish(room, key, res)
                     res.put("ok", true).put("result", "screen")
