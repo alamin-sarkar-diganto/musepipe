@@ -198,29 +198,53 @@ object CliHost {
                     else if (SafetyGuard.needsConfirm(action))
                         res.put("ok", false).put("result", "Refused: risky action needs in-app confirmation")
                     else {
+                        val actStart = System.currentTimeMillis()
                         val out = svc.execute(action)
-                        val failed = out.startsWith("Error") || out.startsWith("Not found") || out.startsWith("Blocked") || out.startsWith("Type failed") || out.startsWith("No ") || out.startsWith("Gesture failed") || out.startsWith("App not found") || out.startsWith("Timeout") || out.startsWith("Clear failed") || out.startsWith("Enter failed")
-                        res.put("ok", !failed).put("result", out)
+                        res.put("ok", !isFailed(out)).put("result", out)
+                            .put("exec_ms", System.currentTimeMillis() - actStart)
                         if (action is PipeAction.Wait) Thread.sleep(action.ms)
                         res.put("package", svc.currentPackage())
                             .put("screen", svc.readScreen())
                     }
                 }
                 "plan" -> {
+                    // One roundtrip for the whole batch. Smart pacing: before a
+                    // text-target step, tight-poll (80ms) for the element and
+                    // proceed the moment it appears — no fixed sleeps.
                     val svc = requireService(c, res) ?: return publish(room, key, res)
                     val actions = ActionProtocol.parsePlan(req.optJSONArray("actions")?.toString() ?: "")
-                    val results = JSONArray()
+                    val results = JSONArray(); val steps = JSONArray()
                     var ok = actions.isNotEmpty()
-                    for (action in actions) {
+                    val planStart = System.currentTimeMillis()
+                    for ((i, action) in actions.withIndex()) {
+                        val stepStart = System.currentTimeMillis()
                         if (SafetyGuard.needsConfirm(action)) {
-                            results.put("Refused: risky action needs in-app confirmation"); ok = false; break
+                            val msg = "Refused: risky action needs in-app confirmation"
+                            results.put(msg)
+                            steps.put(JSONObject().put("i", i).put("ok", false).put("result", msg)
+                                .put("ms", System.currentTimeMillis() - stepStart))
+                            ok = false; break
                         }
-                        results.put(svc.execute(action))
+                        val target = when (action) {
+                            is PipeAction.Tap -> action.text
+                            is PipeAction.TapExact -> action.text
+                            is PipeAction.TapDesc -> action.text
+                            is PipeAction.LongPress -> action.text
+                            is PipeAction.React -> action.text
+                            else -> null
+                        }
+                        if (target != null) svc.waitForLabel(target, 4_000)
+                        val out = svc.execute(action)
                         if (action is PipeAction.Wait) Thread.sleep(action.ms)
-                        Thread.sleep(150)
+                        val failed = isFailed(out)
+                        results.put(out)
+                        steps.put(JSONObject().put("i", i).put("ok", !failed).put("result", out)
+                            .put("ms", System.currentTimeMillis() - stepStart))
+                        if (failed) { ok = false; if (!req.optBoolean("continue", false)) break }
                     }
-                    res.put("ok", ok).put("result", "plan ${actions.size} steps")
-                        .put("results", results)
+                    res.put("ok", ok).put("result", "plan ${steps.length()}/${actions.size} steps")
+                        .put("results", results).put("steps", steps)
+                        .put("exec_ms", System.currentTimeMillis() - planStart)
                         .put("package", svc.currentPackage())
                         .put("screen", svc.readScreen())
                 }
@@ -275,6 +299,12 @@ object CliHost {
         if (svc == null) res.put("ok", false).put("result", "Accessibility is off on the phone")
         return svc
     }
+
+    private fun isFailed(out: String): Boolean =
+        out.startsWith("Error") || out.startsWith("Not found") || out.startsWith("Blocked") ||
+        out.startsWith("Type failed") || out.startsWith("No ") || out.startsWith("Gesture failed") ||
+        out.startsWith("App not found") || out.startsWith("Timeout") || out.startsWith("Clear failed") ||
+        out.startsWith("Enter failed") || out.startsWith("React failed")
 
     private fun publish(room: String, key: ByteArray, res: JSONObject) {
         client?.publish("musepipe/v1/$room/res", PipeCrypto.seal(key, res.toString()))

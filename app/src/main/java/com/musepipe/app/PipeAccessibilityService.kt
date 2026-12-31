@@ -59,7 +59,8 @@ private fun activateField(n:AccessibilityNodeInfo):AccessibilityNodeInfo{
 var cur:AccessibilityNodeInfo?=n
 while(cur!=null){cur.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
 if(cur.isClickable)cur.performAction(AccessibilityNodeInfo.ACTION_CLICK);cur=cur.parent}
-Thread.sleep(450)
+// Poll tight instead of fixed sleep: proceed as soon as field is focused/editable.
+var waited=0L;while(waited<450&&findEditable()?.isFocused!=true){Thread.sleep(60);waited+=60}
 // Re-find after keyboard/focus change: node may be stale or a new editable appears.
 return findEditable()?:n}
 private fun setNodeText(n:AccessibilityNodeInfo,text:String):Boolean{val b=Bundle()
@@ -73,11 +74,13 @@ val hint=n.hintText?.toString().orEmpty()
 val base=if(existing.isBlank()||existing.equals(hint,true)||existing.equals("Message",true))"" else existing
 val target=if(base.isEmpty()||base.endsWith(" "))base+text else "$base $text"
 if(!setNodeText(n,target)){n=activateField(n);if(!setNodeText(n,target))return "Type failed: set-text rejected after focus+click"}
-Thread.sleep(250);val now=findEditable()?.text?.toString().orEmpty()
+var waited=0L;var now=findEditable()?.text?.toString().orEmpty()
+while(waited<500&&!now.contains(text)){Thread.sleep(60);waited+=60;now=findEditable()?.text?.toString().orEmpty()}
 return if(now.contains(text))"Typed: $text" else "Type failed: text not verified in field (field='$now')"}
 private fun clearText():String{var n=findEditable()?:return "No editable field found on screen"
 n=activateField(n);if(!setNodeText(n,""))return "Clear failed: set-text rejected"
-Thread.sleep(200);val now=findEditable()?.text?.toString().orEmpty()
+var waited=0L;var now=findEditable()?.text?.toString().orEmpty()
+while(waited<400&&now.isNotBlank()&&!now.equals("Message",true)){Thread.sleep(60);waited+=60;now=findEditable()?.text?.toString().orEmpty()}
 return if(now.isBlank()||now.equals("Message",true))"Cleared" else "Clear failed: field still '$now'"}
 private fun pressEnter():String{val n=findEditable()?.let{activateField(it)}
 if(n!=null&&android.os.Build.VERSION.SDK_INT>=30){
@@ -89,7 +92,7 @@ return "Enter failed: no editable field"}
 private fun findText(text:String):String{val n=find(text)?:return "Not found: $text"
 val r=Rect();n.getBoundsInScreen(r);return "Found: $text @${r.centerX()},${r.centerY()}"}
 private fun waitFor(text:String,ms:Long):String{val end=System.currentTimeMillis()+ms
-while(System.currentTimeMillis()<end){if(find(text)!=null)return "Found: $text";Thread.sleep(400)}
+while(System.currentTimeMillis()<end){if(find(text)!=null)return "Found: $text";Thread.sleep(80)}
 return if(find(text)!=null)"Found: $text" else "Timeout: '$text' not found in ${ms}ms"}
 private fun tapDesc(text:String):String{val r=tapExact(text)
 return if(r.startsWith("Tapped exact"))"Tapped desc $text "+r.substringAfter("Tapped exact $text ") else "Not found: desc $text"}
@@ -102,7 +105,8 @@ val cands=ScreenMap.candidates(screenMap(),label,w,h)
 if(cands.isEmpty())return "Not found: $label"
 val e=cands.first();val before=readScreen()
 val g=gesturePx(e.cx,e.cy,80);if(g!="Gesture sent")return "Gesture failed: tap-exact $label"
-Thread.sleep(600);val changed=readScreen()!=before
+var waited=0L;var changed=readScreen()!=before
+while(waited<600&&!changed){Thread.sleep(60);waited+=60;changed=readScreen()!=before}
 val dup=if(cands.size>1)" duplicates="+cands.joinToString(";"){"${it.label.ifEmpty{it.desc}}@${it.cx},${it.cy}"} else ""
 return "Tapped exact $label @${e.cx},${e.cy} (${e.width}x${e.height}px) changed=$changed$dup"}
 fun longPressExact(label:String):String{val (w,h)=screenSize()
@@ -114,14 +118,18 @@ fun react(message:String,emoji:String):String{
 val lp=longPressExact(message);if(!lp.startsWith("Long-pressed exact"))return lp
 val (w,h)=screenSize();val end=System.currentTimeMillis()+6000
 var e:MapElement?=null
-while(System.currentTimeMillis()<end){e=ScreenMap.pick(screenMap(),emoji,w,h);if(e!=null)break;Thread.sleep(400)}
+while(System.currentTimeMillis()<end){e=ScreenMap.pick(screenMap(),emoji,w,h);if(e!=null)break;Thread.sleep(80)}
 if(e==null)return "React failed: panel/emoji '$emoji' not found after long-press ($lp)"
 val g=gesturePx(e.cx,e.cy,80);if(g!="Gesture sent")return "Gesture failed: react emoji tap"
-Thread.sleep(900);val screen=readScreen()
+var waited=0L;var screen=readScreen()
+while(waited<900&&screen.contains("Panel contains a list of reactions")){Thread.sleep(80);waited+=80;screen=readScreen()}
 val panelGone=!screen.contains("Panel contains a list of reactions")
 val reactionShown=screen.contains("reaction")&&screen.contains(emoji)
 return if(panelGone||reactionShown)"Reacted $emoji to '$message' @${e.cx},${e.cy} panelGone=$panelGone reactionShown=$reactionShown"
 else "React failed: emoji tapped @${e.cx},${e.cy} but panel still open, reaction not verified"}
+/** Tight poll for a label/desc to appear; returns immediately when present. */
+fun waitForLabel(text:String,ms:Long):Boolean{val end=System.currentTimeMillis()+ms
+while(true){if(find(text)!=null)return true;if(System.currentTimeMillis()>=end)return false;Thread.sleep(80)}}
 fun screenSize():Pair<Int,Int>{val dm=resources.displayMetrics;return dm.widthPixels to dm.heightPixels}
 /** Full screen map: visible elements, exact px bounds, center by equation. */
 fun screenMap():List<MapElement>{if(isBlocked())return emptyList()
