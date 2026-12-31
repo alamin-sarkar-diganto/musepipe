@@ -6,7 +6,7 @@ import org.junit.Test
 
 class ApiBrainTest {
     @Test fun replyBecomesPlanAndSkipsThoughts() {
-        val body = """{"candidates":[{"content":{"parts":[{"text":"hmm","thought":true},{"text":"[{\\"action\\":\\"home\\"}]"}]}}]}"""
+        val body = """{"candidates":[{"content":{"parts":[{"text":"hmm","thought":true},{"text":"[{\"action\":\"home\"}]"}]}}]}"""
         assertEquals(listOf(PipeAction.Home), ActionProtocol.parsePlan(ApiBrain.replyText(body)))
     }
 
